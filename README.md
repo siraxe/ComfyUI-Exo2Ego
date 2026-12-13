@@ -43,7 +43,7 @@ models/exo2ego/               ← body + scene assets (single physical location)
 models/diffusion_models/      ← minimax_h3_ref2va_pruned_int8_convrot.safetensors
 models/vae/                   ← minimax_h3_video_vae_fp16.safetensors
 models/text_encoders/         ← qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
-models/loras/                 ← ego_adapter(_comfy).safetensors, DMD turbo LoRA
+models/loras/                 ← ego_adapter_comfy.safetensors, DMD turbo LoRA
 ```
 
 Prep intermediates live under `output/exo2ego/<video digest>/<selection>/` (or `data_root`),
