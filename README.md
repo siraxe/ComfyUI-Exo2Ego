@@ -57,7 +57,7 @@ one folder per person/window/size selection; stage receipts make re-runs resume.
 | H3 video VAE | `models/vae/minimax_h3_video_vae_fp16.safetensors` | Comfy-Org MiniMax-H3 release |
 | Qwen3-VL encoder (nvfp4-awq) | `models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` | user-provided nvfp4-awq quant of the MiniMax-H3 Qwen3-VL encoder |
 | DMD 8-step turbo LoRA | `models/loras/minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors` | [`drbaph/MiniMax-H3-Turbo-Lora-ComfyUI`](https://huggingface.co/drbaph/MiniMax-H3-Turbo-Lora-ComfyUI) |
-| Ego adapter | `models/loras/ego_adapter.safetensors` | [`MLShih/casual_exo2ego`](https://huggingface.co/MLShih/casual_exo2ego) (`weights/ego_adapter.safetensors`) — convert with `convert_ego_adapter.py` |
+| Ego adapter | `models/loras/ego_adapter.safetensors` | [`MLShih/casual_exo2ego`](https://huggingface.co/MLShih/casual_exo2ego) (`weights/ego_adapter.safetensors`) — pre-converted comfy version at [`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main), or convert with `convert_ego_adapter.py` |
 
 ### Preparation — body + scene assets (`models/exo2ego/`)
 
@@ -78,6 +78,10 @@ falls through to the normal ComfyUI category folders for the H3 checkpoints.
 python convert_ego_adapter.py models/loras/ego_adapter.safetensors
 # → ego_adapter_comfy.safetensors (token-bank keys + per-bank scales folded in)
 ```
+
+Converted (comfy-native) checkpoints are published at
+[`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main) — if present
+there, download directly instead of converting.
 
 ## Licenses
 
