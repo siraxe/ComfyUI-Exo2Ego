@@ -142,7 +142,7 @@ class Exo2EgoPrepare(io.ComfyNode):
                 io.Mask.Input("person_mask", optional=True,
                               tooltip="Manual person pick: a mask over exactly one person on the window's first frame (e.g. LoadImage that frame, use Open in MaskEditor, connect its mask). Replaces auto-detection - the mask's bounding box seeds the tracker directly and the masked person becomes person_id."),
                 io.Int.Input("start_frame", default=0, min=0, tooltip="First frame of the window in the input video; only [start_frame, start_frame + frames) is staged and reconstructed."),
-                io.Int.Input("frames", default=39, min=22, max=107, step=17, tooltip="Window length, snapped to the model's 17n+5 grid (22-107)."),
+                io.Int.Input("frames", default=39, min=22, max=600, step=17, tooltip="Window length, snapped to the model's 17n+5 grid (22-600)."),
                 io.Int.Input("width", default=640, min=64, step=64, tooltip="Output width; any multiple of 64 px."),
                 io.Int.Input("height", default=640, min=64, step=64, tooltip="Output height; any multiple of 64 px."),
                 io.Float.Input("ego_fov", default=100.0, min=1.0, max=179.0, tooltip="Horizontal ego field of view in degrees."),
@@ -173,7 +173,8 @@ class Exo2EgoPrepare(io.ComfyNode):
         preset = read(ROOT / 'native' / 'inference.json')
         fps = preset['fps']
 
-        frames = pipeline.choose_window(video.shape[0], start_frame, min(107, max(22, 17 * ((frames - 5) // 17) + 5)))
+        frames = pipeline.choose_window(video.shape[0], start_frame,
+                                        min(600, max(22, 17 * ((frames - 5) // 17) + 5)), max_frames=600)
         size = output_dimensions((width, height))
         size_key = str(size[0]) if size[0] == size[1] else '{}x{}'.format(*size)
         output_size = size[0] if size[0] == size[1] else list(size)
