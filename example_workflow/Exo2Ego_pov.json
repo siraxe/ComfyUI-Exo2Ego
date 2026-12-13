@@ -1,0 +1,2168 @@
+{
+  "id": "42ce2a51-d918-4935-bc60-611560b2fab8",
+  "revision": 0,
+  "last_node_id": 40,
+  "last_link_id": 84,
+  "nodes": [
+    {
+      "id": 11,
+      "type": "GetImageSize",
+      "pos": [
+        760,
+        341.7912990733699
+      ],
+      "size": [
+        140,
+        124
+      ],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 15,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "GetImageSize",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 79
+        }
+      ],
+      "outputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "links": [
+            59
+          ]
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": [
+            60
+          ]
+        },
+        {
+          "name": "batch_size",
+          "type": "INT",
+          "links": null
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "UNETLoader",
+      "pos": [
+        518.6522757446288,
+        -275.21100085113505
+      ],
+      "size": [
+        394.5025999999999,
+        106
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "UNETLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "unet_name": true,
+            "weight_dtype": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            47
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default"
+      },
+      "color": "#223",
+      "bgcolor": "#335"
+    },
+    {
+      "id": 4,
+      "type": "VAELoader",
+      "pos": [
+        518.6522757446288,
+        96.61209144683832
+      ],
+      "size": [
+        400,
+        98
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAELoader",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "vae_name": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            9,
+            72
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimax_h3_video_vae_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+      }
+    },
+    {
+      "id": 5,
+      "type": "RandomNoise",
+      "pos": [
+        1382.7487,
+        300.11580184459336
+      ],
+      "size": [
+        280,
+        90
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "RandomNoise",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "noise_seed": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "NOISE",
+          "type": "NOISE",
+          "links": [
+            5
+          ]
+        }
+      ],
+      "widgets_values": [
+        131,
+        "fixed"
+      ],
+      "widgets_values_named": {
+        "noise_seed": 131,
+        "control_after_generate": "fixed"
+      }
+    },
+    {
+      "id": 7,
+      "type": "KSamplerSelect",
+      "pos": [
+        1382.7487,
+        545.7349314504495
+      ],
+      "size": [
+        240,
+        60
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "KSamplerSelect",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "sampler_name": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "links": [
+            7
+          ]
+        }
+      ],
+      "widgets_values": [
+        "euler"
+      ],
+      "widgets_values_named": {
+        "sampler_name": "euler"
+      }
+    },
+    {
+      "id": 8,
+      "type": "BasicScheduler",
+      "pos": [
+        1382.7487,
+        643.8388928952024
+      ],
+      "size": [
+        240,
+        130
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BasicScheduler",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "scheduler": true,
+            "steps": true,
+            "denoise": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 35
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            11
+          ]
+        }
+      ],
+      "widgets_values": [
+        "simple",
+        8,
+        1
+      ],
+      "widgets_values_named": {
+        "scheduler": "simple",
+        "steps": 8,
+        "denoise": 1
+      }
+    },
+    {
+      "id": 9,
+      "type": "SamplerCustomAdvanced",
+      "pos": [
+        1720,
+        300.11580184459336
+      ],
+      "size": [
+        280,
+        301.33333333333337
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "SamplerCustomAdvanced",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "noise",
+          "type": "NOISE",
+          "link": 5
+        },
+        {
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 24
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 7
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 11
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 65
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "LATENT",
+          "links": [
+            12
+          ]
+        },
+        {
+          "name": "denoised_output",
+          "type": "LATENT",
+          "links": null
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "VAEDecode",
+      "pos": [
+        1869.623046875,
+        237.11544071266178
+      ],
+      "size": [
+        200,
+        60
+      ],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 23,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAEDecode",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 12
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            13,
+            36
+          ]
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "VHS_VideoCombine",
+      "pos": [
+        2250.491412293667,
+        968.7274854985657
+      ],
+      "size": [
+        520,
+        262
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VHS_VideoCombine",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "frame_rate": true,
+            "loop_count": true,
+            "filename_prefix": true,
+            "format": true,
+            "pingpong": true,
+            "save_output": true,
+            "save_metadata": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 13
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Filenames",
+          "type": "VHS_FILENAMES",
+          "links": null
+        }
+      ],
+      "title": "FIN",
+      "widgets_values": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00007.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00007.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00007.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 768,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      },
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00007.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00007.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00007.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 768,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "BasicGuider",
+      "pos": [
+        1382.7487,
+        437.6309700056966
+      ],
+      "size": [
+        240,
+        70
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BasicGuider",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 34
+        },
+        {
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 64
+        }
+      ],
+      "outputs": [
+        {
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "links": [
+            24
+          ]
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "VHS_VideoCombine",
+      "pos": [
+        1206.9783108495585,
+        968.7274854985657
+      ],
+      "size": [
+        520,
+        262
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VHS_VideoCombine",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "frame_rate": true,
+            "loop_count": true,
+            "filename_prefix": true,
+            "format": true,
+            "pingpong": true,
+            "save_output": true,
+            "save_metadata": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 61
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Filenames",
+          "type": "VHS_FILENAMES",
+          "links": []
+        }
+      ],
+      "title": "A",
+      "widgets_values": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00002.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00002.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00002.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 768,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      },
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00002.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00002.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00002.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 768,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "PrimitiveInt",
+      "pos": [
+        -46.72201165954581,
+        403.8388928952027
+      ],
+      "size": [
+        270,
+        82
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PrimitiveInt",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.2.2"
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "INT",
+          "type": "INT",
+          "links": [
+            81,
+            83
+          ]
+        }
+      ],
+      "widgets_values": [
+        500,
+        "fixed"
+      ],
+      "widgets_values_named": {
+        "value": 500,
+        "control_after_generate": "fixed"
+      }
+    },
+    {
+      "id": 21,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        985.4974000000002,
+        -109.15521138305655
+      ],
+      "size": [
+        602.0238818359376,
+        82
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.2.2"
+        }
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 48
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            34,
+            35
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors",
+        1
+      ],
+      "widgets_values_named": {
+        "lora_name": "minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors",
+        "strength_model": 1
+      },
+      "color": "#223",
+      "bgcolor": "#335"
+    },
+    {
+      "id": 23,
+      "type": "ImageConcatMulti",
+      "pos": [
+        2123.900248510742,
+        237.11544071266178
+      ],
+      "size": [
+        270,
+        170
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.2.2"
+        }
+      },
+      "inputs": [
+        {
+          "name": "image_1",
+          "type": "IMAGE,MASK",
+          "link": 84
+        },
+        {
+          "name": "image_2",
+          "shape": 7,
+          "type": "IMAGE,MASK",
+          "link": 36
+        },
+        {
+          "name": "image_3",
+          "shape": 7,
+          "type": "IMAGE,MASK",
+          "link": 73
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "IMAGE",
+          "links": [
+            38
+          ]
+        }
+      ],
+      "widgets_values": [
+        3,
+        "right",
+        true,
+        null
+      ],
+      "widgets_values_named": {
+        "inputcount": 3,
+        "direction": "right",
+        "match_image_size": true,
+        "Update inputs": null
+      }
+    },
+    {
+      "id": 24,
+      "type": "VHS_VideoCombine",
+      "pos": [
+        2466.1734299082027,
+        237.11544071266178
+      ],
+      "size": [
+        520,
+        262
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VHS_VideoCombine",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "frame_rate": true,
+            "loop_count": true,
+            "filename_prefix": true,
+            "format": true,
+            "pingpong": true,
+            "save_output": true,
+            "save_metadata": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 38
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Filenames",
+          "type": "VHS_FILENAMES",
+          "links": []
+        }
+      ],
+      "title": "FIN",
+      "widgets_values": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00010.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00010.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00010.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 2432,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      },
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00010.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00010.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00010.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 2432,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      }
+    },
+    {
+      "id": 25,
+      "type": "VHS_VideoCombine",
+      "pos": [
+        685.2217601275025,
+        968.7274854985657
+      ],
+      "size": [
+        520,
+        262
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VHS_VideoCombine",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "frame_rate": true,
+            "loop_count": true,
+            "filename_prefix": true,
+            "format": true,
+            "pingpong": true,
+            "save_output": true,
+            "save_metadata": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 62
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Filenames",
+          "type": "VHS_FILENAMES",
+          "links": []
+        }
+      ],
+      "title": "A",
+      "widgets_values": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00004.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00004.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00004.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 768,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      },
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00004.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00004.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00004.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 768,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "Exo2EgoEgoAdapter",
+      "pos": [
+        985.4974000000002,
+        -275.21100085113505
+      ],
+      "size": [
+        602,
+        106
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "Exo2EgoEgoAdapter",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.2.2"
+        }
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 47
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            48
+          ]
+        }
+      ],
+      "widgets_values": [
+        "ego_adapter_comfy.safetensors",
+        1
+      ],
+      "widgets_values_named": {
+        "lora_name": "ego_adapter_comfy.safetensors",
+        "strength": 1
+      },
+      "color": "#223",
+      "bgcolor": "#335"
+    },
+    {
+      "id": 29,
+      "type": "CLIPLoader",
+      "pos": [
+        518.6522757446288,
+        -109.15521138305655
+      ],
+      "size": [
+        400,
+        154
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "CLIPLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        },
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "slot_index": 0,
+          "links": [
+            66
+          ]
+        }
+      ],
+      "title": "CLIPLoader",
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "type": "minimax",
+        "device": "default"
+      }
+    },
+    {
+      "id": 31,
+      "type": "Exo2EgoEncode",
+      "pos": [
+        985.4974000000002,
+        122.26491958023071
+      ],
+      "size": [
+        340,
+        229.701042264862
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "Exo2EgoEncode",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.2.2"
+        }
+      },
+      "inputs": [
+        {
+          "name": "options",
+          "type": "EXO2EGO_OPTIONS",
+          "link": 63
+        },
+        {
+          "name": "clip",
+          "shape": 7,
+          "type": "CLIP",
+          "link": 66
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": 72
+        },
+        {
+          "name": "ref_images",
+          "type": "COMFY_AUTOGROW_V3",
+          "link": null
+        },
+        {
+          "name": "ref_images.ref_image_0",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 71
+        },
+        {
+          "name": "ref_images.ref_image_1",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            64
+          ]
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            65
+          ]
+        }
+      ],
+      "widgets_values": [
+        "default",
+        "first person pov view , walking down the scify hall , in front of him orange cat with red gloves and hat , from <Picture 1> standing waiting  on the floor , ready to fight him , he then passes by it from the side , aims towards the end of the fall"
+      ],
+      "widgets_values_named": {
+        "cpu_offload": "default",
+        "prompt": "first person pov view , walking down the scify hall , in front of him orange cat with red gloves and hat , from <Picture 1> standing waiting  on the floor , ready to fight him , he then passes by it from the side , aims towards the end of the fall"
+      }
+    },
+    {
+      "id": 32,
+      "type": "Exo2EgoPrepare",
+      "pos": [
+        985.4974000000002,
+        403.8388928952027
+      ],
+      "size": [
+        340,
+        370
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "Exo2EgoPrepare",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "person_id": true,
+            "start_frame": true,
+            "frames": true,
+            "width": true,
+            "height": true,
+            "ego_fov": true,
+            "data_root": true,
+            "cpu_offload": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "video",
+          "type": "IMAGE",
+          "link": 80
+        },
+        {
+          "name": "frames",
+          "type": "INT",
+          "widget": {
+            "name": "frames"
+          },
+          "link": 81
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": 59
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": 60
+        }
+      ],
+      "outputs": [
+        {
+          "name": "options",
+          "type": "EXO2EGO_OPTIONS",
+          "links": [
+            63
+          ]
+        },
+        {
+          "name": "prior",
+          "type": "IMAGE",
+          "links": [
+            67,
+            73
+          ]
+        },
+        {
+          "name": "body4d",
+          "type": "IMAGE",
+          "links": [
+            61
+          ]
+        },
+        {
+          "name": "lattice",
+          "type": "IMAGE",
+          "links": [
+            62
+          ]
+        },
+        {
+          "name": "exo",
+          "type": "IMAGE",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        1,
+        0,
+        39,
+        640,
+        640,
+        100,
+        ""
+      ],
+      "widgets_values_named": {
+        "person_id": 1,
+        "start_frame": 0,
+        "frames": 39,
+        "width": 640,
+        "height": 640,
+        "ego_fov": 100,
+        "data_root": ""
+      }
+    },
+    {
+      "id": 34,
+      "type": "VHS_VideoCombine",
+      "pos": [
+        1728.7348615716128,
+        968.7274854985657
+      ],
+      "size": [
+        520,
+        262
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VHS_VideoCombine",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "frame_rate": true,
+            "loop_count": true,
+            "filename_prefix": true,
+            "format": true,
+            "pingpong": true,
+            "save_output": true,
+            "save_metadata": true
+          },
+          "version": "7.2.2",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 67
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Filenames",
+          "type": "VHS_FILENAMES",
+          "links": []
+        }
+      ],
+      "title": "A",
+      "widgets_values": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00003.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00003.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00003.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 768,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      },
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "Exo2Ego",
+        "format": "video/h264-mp4",
+        "pingpong": false,
+        "save_output": false,
+        "save_metadata": false,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "Exo2Ego_00003.mp4",
+            "subfolder": "",
+            "type": "temp",
+            "format": "video/h264-mp4",
+            "frame_rate": 24,
+            "workflow": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00003.mp4",
+            "fullpath": "D:\\AI\\ComfyUI_windows_portable\\ComfyUI\\temp\\Exo2Ego_00003.mp4",
+            "metadata": {
+              "kind": "video",
+              "width": 768,
+              "height": 512,
+              "duration": 3.75,
+              "fps": 24,
+              "frame_count": 90
+            }
+          },
+          "muted": false
+        }
+      }
+    },
+    {
+      "id": 35,
+      "type": "LoadImage",
+      "pos": [
+        -46.722011659545814,
+        -32.15521138305655
+      ],
+      "size": [
+        270,
+        314
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoadImage",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.2.2"
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            68
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        "image (95).png",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "image (95).png",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 36,
+      "type": "ImageResizeKJv2",
+      "pos": [
+        260.00000000000006,
+        -32.15521138305655
+      ],
+      "size": [
+        270,
+        336
+      ],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "ImageResizeKJv2",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.2.2"
+        }
+      },
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 68
+        },
+        {
+          "name": "mask",
+          "shape": 7,
+          "type": "MASK",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            69
+          ]
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        512,
+        512,
+        "lanczos",
+        "resize",
+        "0, 0, 0",
+        "center",
+        32,
+        "gpu"
+      ],
+      "widgets_values_named": {
+        "width": 512,
+        "height": 512,
+        "upscale_method": "lanczos",
+        "keep_proportion": "resize",
+        "pad_color": "0, 0, 0",
+        "crop_position": "center",
+        "divisible_by": 32,
+        "device": "gpu"
+      }
+    },
+    {
+      "id": 37,
+      "type": "PreviewImage",
+      "pos": [
+        260.00000000000006,
+        52.143746352081514
+      ],
+      "size": [
+        152.87109375,
+        229.70104226486194
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PreviewImage",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.2.2"
+        }
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 69
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [
+            71
+          ]
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "type": "LoadVideo",
+      "pos": [
+        245.13639417022725,
+        403.83889289520283
+      ],
+      "size": [
+        374,
+        294.1424324951171
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {}
+        },
+        "Node name for S&R": "LoadVideo"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            77
+          ]
+        }
+      ],
+      "widgets_values": [
+        "vid_2026-12-12_default_00101-audio.mp4",
+        "image"
+      ],
+      "widgets_values_named": {
+        "file": "vid_2026-12-12_default_00101-audio.mp4",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 39,
+      "type": "GetVideoComponents",
+      "pos": [
+        427.4528004202273,
+        351.9659618450927
+      ],
+      "size": [
+        193.530859375,
+        106
+      ],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {}
+        },
+        "Node name for S&R": "GetVideoComponents"
+      },
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 77
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [
+            78
+          ]
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": null
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "bit_depth",
+          "type": "COMBO",
+          "links": null
+        },
+        {
+          "name": "color_space",
+          "type": "COMBO",
+          "links": null
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "type": "ImageResizeKJv2",
+      "pos": [
+        640.9948000000004,
+        403.8388928952027
+      ],
+      "size": [
+        270,
+        286
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {}
+        },
+        "Node name for S&R": "ImageResizeKJv2"
+      },
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 78
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": 83
+        },
+        {
+          "name": "mask",
+          "shape": 7,
+          "type": "MASK",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            79,
+            80,
+            84
+          ]
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        512,
+        512,
+        "lanczos",
+        "resize",
+        "0, 0, 0",
+        "center",
+        32,
+        "gpu"
+      ],
+      "widgets_values_named": {
+        "width": 512,
+        "height": 512,
+        "upscale_method": "lanczos",
+        "keep_proportion": "resize",
+        "pad_color": "0, 0, 0",
+        "crop_position": "center",
+        "divisible_by": 32,
+        "device": "gpu"
+      }
+    }
+  ],
+  "links": [
+    [
+      5,
+      5,
+      0,
+      9,
+      0,
+      "NOISE"
+    ],
+    [
+      7,
+      7,
+      0,
+      9,
+      2,
+      "SAMPLER"
+    ],
+    [
+      9,
+      4,
+      0,
+      10,
+      1,
+      "VAE"
+    ],
+    [
+      11,
+      8,
+      0,
+      9,
+      3,
+      "SIGMAS"
+    ],
+    [
+      12,
+      9,
+      0,
+      10,
+      0,
+      "LATENT"
+    ],
+    [
+      24,
+      14,
+      0,
+      9,
+      1,
+      "GUIDER"
+    ],
+    [
+      13,
+      10,
+      0,
+      12,
+      0,
+      "IMAGE"
+    ],
+    [
+      34,
+      21,
+      0,
+      14,
+      0,
+      "MODEL"
+    ],
+    [
+      35,
+      21,
+      0,
+      8,
+      0,
+      "MODEL"
+    ],
+    [
+      38,
+      23,
+      0,
+      24,
+      0,
+      "IMAGE"
+    ],
+    [
+      36,
+      10,
+      0,
+      23,
+      1,
+      "IMAGE"
+    ],
+    [
+      47,
+      3,
+      0,
+      27,
+      0,
+      "MODEL"
+    ],
+    [
+      48,
+      27,
+      0,
+      21,
+      0,
+      "MODEL"
+    ],
+    [
+      59,
+      11,
+      0,
+      32,
+      2,
+      "INT"
+    ],
+    [
+      60,
+      11,
+      1,
+      32,
+      3,
+      "INT"
+    ],
+    [
+      61,
+      32,
+      2,
+      15,
+      0,
+      "IMAGE"
+    ],
+    [
+      62,
+      32,
+      3,
+      25,
+      0,
+      "IMAGE"
+    ],
+    [
+      64,
+      31,
+      0,
+      14,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      65,
+      31,
+      1,
+      9,
+      4,
+      "LATENT"
+    ],
+    [
+      67,
+      32,
+      1,
+      34,
+      0,
+      "IMAGE"
+    ],
+    [
+      68,
+      35,
+      0,
+      36,
+      0,
+      "IMAGE"
+    ],
+    [
+      69,
+      36,
+      0,
+      37,
+      0,
+      "IMAGE"
+    ],
+    [
+      73,
+      32,
+      1,
+      23,
+      2,
+      "IMAGE"
+    ],
+    [
+      63,
+      32,
+      0,
+      31,
+      0,
+      "EXO2EGO_OPTIONS"
+    ],
+    [
+      66,
+      29,
+      0,
+      31,
+      1,
+      "CLIP"
+    ],
+    [
+      72,
+      4,
+      0,
+      31,
+      2,
+      "VAE"
+    ],
+    [
+      71,
+      37,
+      0,
+      31,
+      4,
+      "IMAGE"
+    ],
+    [
+      77,
+      38,
+      0,
+      39,
+      0,
+      "VIDEO"
+    ],
+    [
+      78,
+      39,
+      0,
+      40,
+      0,
+      "IMAGE"
+    ],
+    [
+      79,
+      40,
+      0,
+      11,
+      0,
+      "IMAGE"
+    ],
+    [
+      80,
+      40,
+      0,
+      32,
+      0,
+      "IMAGE"
+    ],
+    [
+      81,
+      18,
+      0,
+      32,
+      1,
+      "INT"
+    ],
+    [
+      83,
+      18,
+      0,
+      40,
+      1,
+      "INT"
+    ],
+    [
+      84,
+      40,
+      0,
+      23,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "frontendVersion": "1.61.17",
+    "ue_links": [],
+    "links_added_by_ue": [],
+    "VHS_latentpreview": true,
+    "VHS_latentpreviewrate": 4,
+    "VHS_MetadataImage": false,
+    "VHS_KeepIntermediate": true
+  },
+  "extensions": {
+    "seed_widgets": {
+      "5": 0
+    }
+  },
+  "version": 0.4
+}
