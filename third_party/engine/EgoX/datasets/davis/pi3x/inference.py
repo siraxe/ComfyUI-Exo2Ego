@@ -19,13 +19,15 @@ class Resources:
 
     def initialize(self):
         if self.model is None:
-            from pi3.models.pi3x import Pi3X
+            from native.pi3x.loader import load_pi3x
             start = time.monotonic()
             torch.set_num_threads(2)
             torch.manual_seed(0)
             cv2.setNumThreads(1)
             print(f"Loading {self.args.checkpoint} on {self.args.device}", flush=True)
-            self.model = Pi3X.from_pretrained(str(self.args.checkpoint), local_files_only=True)
+            # Prefers models/detection/pi3x_int8_conv.safetensors and falls back to the
+            # float hub directory when that file is absent.
+            self.model = load_pi3x(str(self.args.checkpoint), local_files_only=True)
             self.model = self.model.to(self.args.device).eval()
             print(f"Model ready in {time.monotonic() - start:.1f}s", flush=True)
 

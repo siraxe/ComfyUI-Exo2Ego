@@ -211,12 +211,15 @@ class OfflineApp:
     def create_smplx_converter(self, first_mhr_vertices, num_frames):
         """Build static conversion resources; batch adapters may override to reuse them."""
         body_model_path = self.RUNTIME['smplx_body_model_path']
-        smplx_model_path = (
-            os.path.join(body_model_path, "smplx")
-            if os.path.isdir(os.path.join(body_model_path, "smplx"))
-            else body_model_path
-        )
-        if not os.path.exists(os.path.join(smplx_model_path, "SMPLX_NEUTRAL.npz")):
+        if os.path.isfile(body_model_path):
+            smplx_model_path = body_model_path
+        else:
+            smplx_model_path = (
+                os.path.join(body_model_path, "smplx")
+                if os.path.isdir(os.path.join(body_model_path, "smplx"))
+                else body_model_path
+            )
+        if not os.path.isfile(smplx_model_path) and not os.path.exists(os.path.join(smplx_model_path, "SMPLX_NEUTRAL.npz")):
             raise FileNotFoundError(f"SMPL-X neutral model not found in: {smplx_model_path}")
 
         smplx_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

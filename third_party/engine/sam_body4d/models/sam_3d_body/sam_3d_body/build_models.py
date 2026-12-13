@@ -9,16 +9,9 @@ from .utils.checkpoint import load_state_dict
 
 def load_sam_3d_body(checkpoint_path: str = "", device: str = "cuda", mhr_path: str = ""):
     print("Loading SAM 3D Body model...")
-    
-    # Check the current directory, and if not present check the parent dir.
-    model_cfg = os.path.join(os.path.dirname(checkpoint_path), "model_config.yaml")
-    if not os.path.exists(model_cfg):
-        # Looks at parent dir
-        model_cfg = os.path.join(
-            os.path.dirname(os.path.dirname(checkpoint_path)), "model_config.yaml"
-        )
 
-    model_cfg = get_config(model_cfg)
+    from native.sam3d_body.loader import config_path
+    model_cfg = get_config(str(config_path()))
 
     # Disable face for inference
     model_cfg.defrost()
@@ -28,12 +21,19 @@ def load_sam_3d_body(checkpoint_path: str = "", device: str = "cuda", mhr_path: 
     # Initialze the model
     model = SAM3DBody(model_cfg)
 
-    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
-    if "state_dict" in checkpoint:
-        state_dict = checkpoint["state_dict"]
+    from native.sam3d_body.loader import int8_path, load_int8
+    path = int8_path()
+    if path is not None:
+        # The single int8 ConvRot file in models/detection; the loader swaps the DINOv3
+        # block linears for comfy ops and fills the int8 weights.
+        load_int8(model, path)
     else:
-        state_dict = checkpoint
-    load_state_dict(model, state_dict, strict=False)
+        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        if "state_dict" in checkpoint:
+            state_dict = checkpoint["state_dict"]
+        else:
+            state_dict = checkpoint
+        load_state_dict(model, state_dict, strict=False)
 
     model = model.to(device)
     model.eval()

@@ -38,9 +38,17 @@ def body(folder):
     from EgoX.datasets.davis.body4d import run, inference
     c=read(folder/'sample.json');args=run.parse_args([])
     args.sam_checkpoint_root=asset('body');args.body_model_root=asset('body-models')
+    if c.get('scale_down_mp'):
+        # The reference default tracks at input-long-side 1920 (~2-4 MP). A megapixel cap
+        # converts to an equivalent long side; tracking, masks and Body4D then run at the
+        # smaller grid, and the geometry maps back through the recorded intrinsics.
+        sh,sw=c['source']['height'],c['source']['width']
+        scale=min(1.,(c['scale_down_mp']*1e6/(sh*sw))**.5)
+        args.input_long_side=max(2,round(max(sh,sw)*scale/2)*2)
     output=folder/'body'/c['name'];output.mkdir(parents=True,exist_ok=True)
     resources=inference.Resources('cuda:0');resources.initialize()
-    info=dict(c['source'],num_frames=c['source']['frames'],track=c['track'],seed_box=c.get('seed_box'))
+    info=dict(c['source'],num_frames=c['source']['frames'],track=c['track'],seed_box=c.get('seed_box'),
+              estimate_fov=c.get('estimate_fov',True))
     tracking=None
     if 'tracking_cache' in c:
         from .tracking import load
@@ -77,9 +85,10 @@ def camera(folder):
     from EgoX.datasets.davis.ego_camera.geometry import HeadModel
     from EgoX.datasets.davis.diagnostics import body_support_trial as trial
     from EgoX.datasets.davis.diagnostics.review_body_support_trial import combine
+    from native.sam3d_body.loader import smplx_path
     c=read(folder/'sample.json');output=folder/'camera';output.mkdir(exist_ok=True)
     args=run.parse_args(['--no-preview']);args.body_root=folder/'body';args.pi3x_root=folder/'scene'
-    args.body_model=asset('body-models')/'smplx/SMPLX_NEUTRAL.npz'
+    args.body_model=smplx_path()
     head=HeadModel(args.body_model)
     data=run.load_inputs(args,c['name'],head)
     # Fit all tracks in their original order: RANSAC seeds depend on this order.
@@ -128,6 +137,7 @@ def render(folder):
     import torch
     from EgoX.datasets.davis.ego_camera.run import load_npz
     from EgoX.datasets.davis.ego_camera.geometry import HeadModel,resize_intrinsics,depth_edges,rasterize
+    from native.sam3d_body.loader import smplx_path
     from EgoX.datasets.davis.ego_body.render import load_track
     from EgoX.datasets.davis.stabilized.render import scene_camera,body_camera
     from EgoX.datasets.davis.ego_projection.projection import render_frame
@@ -144,7 +154,7 @@ def render(folder):
     poses,valid,new,gaps=scene_camera(source)
     if not valid[start]:raise ValueError('The first selected frame needs a valid camera for the lattice anchor')
     pc=load_npz(pf/'cameras.npz');bc=load_npz(bf/'camera.npz');b=load_npz(bf/'body.npz')
-    head=HeadModel(asset('body-models')/'smplx/SMPLX_NEUTRAL.npz')
+    head=HeadModel(smplx_path())
     bd=load_track(bf,tid,head);c2b,b2c=body_camera(bd,pc['c2w'])
     person=list(b['track_ids']).index(tid);scale=float(archive['scale'][0])
     width, height = conditioning_sizes(c)['prior']
@@ -208,12 +218,13 @@ def decode_video(path,size=None,nearest=False):
             frames.append(np.asarray(im))
     return np.stack(frames)
 
-def vae(folder):
+def vae(folder, *, checkpoint=None):
     import torch
     from safetensors.torch import save_file
     from musubi_tuner.minimax_h3.component_loader import load_video_vae_encoder
     c=read(folder/'sample.json');output=folder/'cache';output.mkdir(exist_ok=True)
-    encoder=load_video_vae_encoder(model('vae'),'cuda:0').eval().requires_grad_(False)
+    # Both released VAE files encode in fp16; the int8 one stores its encoder in f32.
+    encoder=load_video_vae_encoder(checkpoint or model('vae'),'cuda:0').to(torch.float16).eval().requires_grad_(False)
     sizes=conditioning_sizes(c)
     files=[]
     for role,size in sizes.items():
@@ -241,7 +252,7 @@ def qwen(folder, *, cpu_offload=None, prompt=None, ref_images=()):
     with torch.inference_mode(False):
         c=read(folder/'sample.json');torch.manual_seed(42)
         assets=ROOT/'third_party/h3/src/musubi_tuner/minimax_h3/assets/text_encoder'
-        preset = read(ROOT/'configs/inference.json')
+        preset = read(ROOT/'native/inference.json')
         streaming = {}
         if resolve_cpu_offload(cpu_offload, preset):
             streaming = dict(blocks_to_stream=28, stream_ring_size=2)

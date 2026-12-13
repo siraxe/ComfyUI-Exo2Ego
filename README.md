@@ -2,25 +2,26 @@
 
 ComfyUI port of [casual_exo2ego](https://github.com/ShihMengLi/casual_exo2ego/):
 third-person (exo) video in → first-person (ego) video out, natively on ComfyUI samplers.
-A video of someone acting in the world goes through body tracking (SAM3 + SAM-3D-Body), scene
-reconstruction (Pi3X), ego camera solve, and reference rendering, and MiniMax-H3 ref2va
-(conditioned on Qwen3-VL states) generates the first-person view via `SamplerCustomAdvanced`.
-Converted (comfy-native) weights: [`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main).
+Body tracking (SAM3 + SAM-3D-Body), scene reconstruction (Pi3X), ego camera solve and
+reference rendering prepare the clip; MiniMax-H3 ref2va (conditioned on Qwen3-VL states)
+generates the first-person view via `SamplerCustomAdvanced`.
+Converted weights: [`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main/models/detection)
+(`models/detection/`).
 
 https://github.com/user-attachments/assets/595d1113-77fa-46ed-a5b4-f6980f920025
 
 ## Nodes
 
-- **Exo2Ego Prepare** — runs the reconstruction stages (body/scene/camera/render/vae) on a
-  video window; cached per selection, resumable, stoppable. Outputs `options` + debug views.
+- **Exo2Ego Prepare** — reconstruction stages on a video window; cached per selection,
+  resumable. Outputs `options` + debug views. `vae` (required; reference encoding) and
+  `estimate_fov` (MoGe-2 focals; off uses the default FOV).
 - **Exo2Ego Encode** — runs qwen/validate and emits native H3 conditioning (`positive`) and
-  the empty AV `latent`. Optional multiline `prompt` (default `configs/inference.json`),
-  encoder `clip` override, `vae` + `ref_image_0..9` (shown to the text encoder as Picture N
-  and added as DiT reference blocks).
-- **Exo2Ego Ego Adapter** — token-routed 3-bank LoRA (default/body/lattice rows). Requires
-  the converted checkpoint (below).
+  the empty AV `latent`. Optional multiline `prompt` (default `native/inference.json`),
+  encoder `clip` override, `ref_image_0..9` (Picture N to the text encoder and DiT reference
+  blocks, encoded with Prepare's VAE).
+- **Exo2Ego Ego Adapter** — token-routed 3-bank LoRA on the body/lattice rows.
 
-Workflow: Prepare → Encode → Ego Adapter → (DMD turbo LoRA via stock `LoraLoaderModelOnly`)
+Workflow: Prepare → Encode → Ego Adapter → (DMD turbo LoRA via `LoraLoaderModelOnly`)
 → `BasicGuider` → `SamplerCustomAdvanced` → `VAEDecode`.
 
 ## Layout
@@ -28,63 +29,68 @@ Workflow: Prepare → Encode → Ego Adapter → (DMD turbo LoRA via stock `Lora
 ```
 custom_nodes/ComfyUI-Exo2Ego/
 ├── __init__.py  nodes.py     ← node entrypoints
-├── convert_ego_adapter.py    ← musubi → comfy token-bank LoRA converter (one-time)
-├── configs/                  ← inference.json preset (default prompt, fps, recipe constants)
+├── convert_ego_adapter.py    ← musubi → comfy ego-adapter converter (one-time)
+├── native/                   ← inference.json preset + stage-model loaders; sam3d_body/ bundles
+│                                model_config.yaml and smplx_vert_segmentation.json; testing/
+│                                has the converters + parity tests
 ├── src/casual_exo2ego/       ← the pipeline (stages, receipts, resolvers, DMD)
 └── third_party/              ← vendored engines (musubi h3, EgoX, pi3, sam_body4d)
 
-models/exo2ego/               ← body + scene assets (single physical location)
-├── body/                      ← the single physical location
-│   ├── sam3/
-│   ├── sam-3d-body-dinov3/
-│   └── moge-2-vitl-normal/
-├── body-models/               ← SMPL-X neutral model + segmentation
-└── pi3x/                      ← scene reconstruction model
+models/detection/             ← stage checkpoints (single files, int8 ConvRot)
+├── pi3x_int8_conv.safetensors        scene reconstruction
+├── sam3d_body_int8_conv.safetensors  body fitting
+├── moge2_int8_conv.safetensors       per-frame FOV
+├── sam3_int8_conv.safetensors        tracking
+├── sam3d_body_SMPLX_NEUTRAL.npz      SMPL-X neutral model
+└── sam3d_body_mhr_model.pt           MHR body model
 
 models/diffusion_models/      ← minimax_h3_ref2va_pruned_int8_convrot.safetensors
-models/vae/                   ← minimax_h3_video_vae_fp16.safetensors
+models/vae/                   ← minimax_h3_video_vae_fp16.safetensors (or _int8_convrot)
 models/text_encoders/         ← qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
 models/loras/                 ← ego_adapter_comfy.safetensors, DMD turbo LoRA
 ```
 
-Prep intermediates live under `output/exo2ego/<video digest>/<selection>/` (or `data_root`),
-one folder per person/window/size selection; stage receipts make re-runs resume.
+Prep intermediates live under `output/exo2ego/<video digest>/<selection>/` (or `data_root`);
+stage receipts make re-runs resume.
 
 ## Models
 
-### Generation — ComfyUI loaders (`UNETLoader` / `VAELoader` / `CLIPLoader` / LoRAs)
+### Generation
 
 | Model | Path | Source |
 |---|---|---|
-| H3 base ref2va (int8 convrot) | `models/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors` | user-provided quantized repack of the [MiniMax-H3](https://github.com/ShihMengLi/casual_exo2ego/) ref2va checkpoint |
-| H3 video VAE | `models/vae/minimax_h3_video_vae_fp16.safetensors` | Comfy-Org MiniMax-H3 release |
-| Qwen3-VL encoder (nvfp4-awq) | `models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` | user-provided nvfp4-awq quant of the MiniMax-H3 Qwen3-VL encoder |
-| DMD 8-step turbo LoRA | `models/loras/minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors` | [`drbaph/MiniMax-H3-Turbo-Lora-ComfyUI`](https://huggingface.co/drbaph/MiniMax-H3-Turbo-Lora-ComfyUI) |
-| Ego adapter | `models/loras/ego_adapter.safetensors` | [`MLShih/casual_exo2ego`](https://huggingface.co/MLShih/casual_exo2ego) (`weights/ego_adapter.safetensors`) — pre-converted comfy version at [`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main), or convert with `convert_ego_adapter.py` |
+| H3 base ref2va (int8 convrot) | `diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) |
+| H3 video VAE | `vae/minimax_h3_video_vae_fp16.safetensors` (int8 convrot variant optional) | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) |
+| Qwen3-VL encoder (nvfp4-awq) | `text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` | nvfp4-awq quant of the MiniMax-H3 Qwen3-VL encoder |
+| DMD 8-step turbo LoRA | `loras/minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors` | [drbaph/MiniMax-H3-Turbo-Lora-ComfyUI](https://huggingface.co/drbaph/MiniMax-H3-Turbo-Lora-ComfyUI) |
+| Ego adapter (comfy) | `loras/ego_adapter_comfy.safetensors` | [siraxe/Exo2Ego_comfy](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main), or convert from [MLShih/casual_exo2ego](https://huggingface.co/MLShih/casual_exo2ego) with `convert_ego_adapter.py` |
 
-### Preparation — body + scene assets (`models/exo2ego/`)
+### Stage models — [`siraxe/Exo2Ego_comfy/models/detection`](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main/models/detection)
 
-| Model | Path | Source |
-|---|---|---|
-| MoGe-2 ViT-L normal | `models/exo2ego/body/moge-2-vitl-normal/model.pt` | [`Ruicheng/moge-2-vitl-normal`](https://huggingface.co/Ruicheng/moge-2-vitl-normal) |
-| Pi3X | `models/exo2ego/pi3x/` (`model.safetensors`, `config.json`) | [`yyfz233/Pi3X`](https://huggingface.co/yyfz233/Pi3X) |
-| SAM 3 | `models/exo2ego/body/sam3/sam3.pt` | mirror [`jetjodh/sam3`](https://huggingface.co/jetjodh/sam3) (`sam3.pt`, sha256-identical to the official checkpoint); official [`facebook/sam3`](https://huggingface.co/facebook/sam3) — **gated, manual download** |
-| SAM-3D-Body-DiNOv3 | `models/exo2ego/body/sam-3d-body-dinov3/` (`model.ckpt`, `model_config.yaml`, `assets/mhr_model.pt`) | official [`facebook/sam-3d-body-dinov3`](https://huggingface.co/facebook/sam-3d-body-dinov3) is gated; mirror [`jetjodh/sam-3d-body-dinov3`](https://huggingface.co/jetjodh/sam-3d-body-dinov3) (also [`mingjiexie/`](https://huggingface.co/mingjiexie/sam-3d-body-dinov3), [`jonntd/`](https://huggingface.co/jonntd/sam-3d-body-dinov3)) is byte-identical |
-| SMPL-X neutral | `models/exo2ego/body-models/smplx/SMPLX_NEUTRAL.npz` | official [smpl-x.is.tue.mpg.de](https://smpl-x.is.tue.mpg.de/) (registration); mirror [`artabatest/smplx_modelv2`](https://huggingface.co/artabatest/smplx_modelv2) |
+| File | Replaces |
+|---|---|
+| [`pi3x_int8_conv.safetensors`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/pi3x_int8_conv.safetensors) | Pi3X scene model (yyfz233/Pi3X) |
+| [`sam3d_body_int8_conv.safetensors`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/sam3d_body_int8_conv.safetensors) | SAM-3D-Body weights (facebook/sam-3d-body-dinov3, gated) |
+| [`moge2_int8_conv.safetensors`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/moge2_int8_conv.safetensors) | MoGe-2 FOV model (Ruicheng/moge-2-vitl-normal) |
+| [`sam3_int8_conv.safetensors`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/sam3_int8_conv.safetensors) | SAM 3 tracking (facebook/sam3, gated; mirror jetjodh/sam3) |
+| [`sam3d_body_SMPLX_NEUTRAL.npz`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/sam3d_body_SMPLX_NEUTRAL.npz) | SMPL-X neutral (smpl-x.is.tue.mpg.de, research-only) |
+| [`sam3d_body_mhr_model.pt`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/sam3d_body_mhr_model.pt) | MHR body model from the SAM-3D-Body release |
 
-The runtime resolver (`src/casual_exo2ego/common.py`) looks in `models/exo2ego/` first, then
-falls through to the normal ComfyUI category folders for the H3 checkpoints.
+`model_config.yaml` (body architecture) and `smplx_vert_segmentation.json` ship with the node
+in `native/sam3d_body/`; the float checkpoints are only needed to regenerate the int8 files.
+The resolver (`src/casual_exo2ego/common.py`) looks in `models/exo2ego/` first, then the
+normal ComfyUI category folders.
 
 ## Conversion
 
 ```
-python convert_ego_adapter.py models/loras/ego_adapter.safetensors
-# → ego_adapter_comfy.safetensors (token-bank keys + per-bank scales folded in)
+python convert_ego_adapter.py models/loras/ego_adapter.safetensors   # → ego_adapter_comfy
 ```
 
-Converted (comfy-native) checkpoints are published at
-[`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/resolve/main/ego_adapter_comfy.safetensors?download=true) — if present
-there, download directly instead of converting.
+The stage checkpoints are single files in the same `int8_tensorwise` + ConvRot layout as the
+H3 release. Loaders in `native/<model>/loader.py` swap the profiled Linear layers onto comfy
+ops and fall back to float checkpoints when a file is absent; regeneration and parity tests
+live under `native/testing/<model>/`.
 
 ## Licenses
 

@@ -14,12 +14,17 @@ from EgoX.datasets.davis.body4d.selection import draw_person_boxes, largest_peop
 from EgoX.datasets.davis.video import probe, video_writer
 from EgoX.datasets.egoexo.body4d.runtime import Runtime, asset_key
 from casual_exo2ego.common import asset
+from native.sam3d_body.loader import mhr_path
 
 
 class Resources(Runtime):
     def fov(self, checkpoint):
+        from native.moge.loader import int8_path
         from sam_body4d.models.sam_3d_body.tools.build_fov_estimator import FOVEstimator
-        return self.cached("MoGe-2 FOV", (asset_key(checkpoint), self.device),
+
+        # The FOV weights live in models/detection as int8; the float checkpoint passed by
+        # the stage is only the fallback and may be absent entirely.
+        return self.cached("MoGe-2 FOV", (asset_key(int8_path() or checkpoint), self.device),
                            lambda: FOVEstimator(name="moge2", device=self.device, path=str(checkpoint)))
 
 
@@ -129,7 +134,7 @@ def infer(args, video, folder, resources, source, *, tracking=None):
     # and the repo's weights/body layout both work without per-role top-level dirs.
     cfg.sam3.ckpt_path = str(asset('body') / 'sam3' / 'sam3.pt')
     cfg.sam_3d_body.ckpt_path = str(asset('body') / 'sam-3d-body-dinov3' / 'model.ckpt')
-    cfg.sam_3d_body.mhr_path = str(asset('body') / 'sam-3d-body-dinov3' / 'assets' / 'mhr_model.pt')
+    cfg.sam_3d_body.mhr_path = str(mhr_path())
     cfg.sam_3d_body.fov_path = str(asset('body') / 'moge-2-vitl-normal' / 'model.pt')
     masks, selection = (track(args, video, frames, cfg, resources, seed_box=source.get("seed_box"),
                               track_id=source["track"]) if tracking is None else tracking)
@@ -140,19 +145,26 @@ def infer(args, video, folder, resources, source, *, tracking=None):
         torch.backends.cudnn.allow_tf32 = True
     selection["native_image_hw"] = [source["height"], source["width"]]
     n, h, w = frames.shape[:3]
-    print("  Estimating per-frame focal lengths with the standard MoGe-2 FOV estimator", flush=True)
-    fov = resources.fov(cfg.sam_3d_body.fov_path)
-    intrinsics = []
-    with torch.inference_mode():
-        for rgb in frames:
-            K = fov.get_cam_intrinsics(rgb).detach().cpu().numpy().reshape(3, 3)
-            if not np.isfinite(K).all() or min(K[0, 0], K[1, 1]) <= 0:
-                raise ValueError("Invalid MoGe focal length")
-            intrinsics.append(K)
+    if source.get("estimate_fov", True):
+        print("  Estimating per-frame focal lengths with the standard MoGe-2 FOV estimator", flush=True)
+        fov = resources.fov(cfg.sam_3d_body.fov_path)
+        intrinsics = []
+        with torch.inference_mode():
+            for rgb in frames:
+                K = fov.get_cam_intrinsics(rgb).detach().cpu().numpy().reshape(3, 3)
+                if not np.isfinite(K).all() or min(K[0, 0], K[1, 1]) <= 0:
+                    raise ValueError("Invalid MoGe focal length")
+                intrinsics.append(K)
+        method = "SAM-3D-Body MoGe-2 per-frame focal estimator; OpenCV camera space; no world poses"
+    else:
+        # SAM-3D-Body's default intrinsics without an estimator: focal = image diagonal.
+        focal = (h ** 2 + w ** 2) ** 0.5
+        K = np.array([[focal, 0, w / 2.0], [0, focal, h / 2.0], [0, 0, 1.0]], np.float64)
+        intrinsics = [K.copy() for _ in range(n)]
+        method = "SAM-3D-Body default FOV (diagonal focal); OpenCV camera space; no world poses"
     save_npz(folder / "camera.npz", intrinsics=np.asarray(intrinsics, np.float32), image_hw=[h, w],
         native_image_hw=[source["height"], source["width"]], frame_indices=np.arange(n),
-        fps=source["fps"], timestamps=np.arange(n) / source["fps"],
-        method="SAM-3D-Body MoGe-2 per-frame focal estimator; OpenCV camera space; no world poses")
+        fps=source["fps"], timestamps=np.arange(n) / source["fps"], method=method)
     # Each person gets a fresh Body4D temporal/shape state. The pretrained models
     # and conversion assets are shared, while identities never share smoothing.
     # A requested track (source["track"]) reconstructs only that person; masks and

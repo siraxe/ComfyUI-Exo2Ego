@@ -27,3 +27,4 @@ __pycache__/
 /third_party/engine/sam_body4d/models/sam_3d_body/data/scripts/
 /third_party/engine/sam_body4d/scripts/eval/
 /third_party/engine/sam_body4d/models/diffusion_vas/models/Depth_Anything_V2/metric_depth/train.py
+/native/testing

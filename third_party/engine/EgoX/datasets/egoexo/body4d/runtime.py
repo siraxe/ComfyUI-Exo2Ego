@@ -39,17 +39,22 @@ class Runtime:
         print(f"  Persistent Body4D worker initialized on {self.device}", flush=True)
 
     def sam3(self, cfg):
+        from native.sam3.loader import int8_path
         from sam_body4d.scripts.offline_app import build_sam3_from_config
 
-        return self.cached("SAM3", (asset_key(cfg.sam3.ckpt_path), self.device),
+        # The weights live in models/detection as int8; the float checkpoint is the fallback.
+        return self.cached("SAM3", (asset_key(int8_path() or cfg.sam3.ckpt_path), self.device),
                            lambda: build_sam3_from_config(cfg))
 
     def body_estimator(self, cfg):
         import torch
+        from native.sam3d_body.loader import config_path, int8_path
         from sam_body4d.scripts.offline_app import load_sam_3d_body, SAM3DBodyEstimator
 
-        key = (asset_key(cfg.sam_3d_body.ckpt_path),
-               asset_key(Path(cfg.sam_3d_body.ckpt_path).parent / "model_config.yaml"),
+        # The weights live in models/detection as int8; the float checkpoint is only the
+        # fallback and may be absent entirely. The architecture config ships with the node.
+        weights = int8_path() or cfg.sam_3d_body.ckpt_path
+        key = (asset_key(weights), asset_key(config_path()),
                asset_key(cfg.sam_3d_body.mhr_path), self.device)
 
         def build():
@@ -60,22 +65,23 @@ class Runtime:
 
         return self.cached("SAM-3D-Body/MHR", key, build)
 
-    def smplx(self, model_root, *, device=None, num_betas=10, num_expression_coeffs=10):
+    def smplx(self, *, device=None, num_betas=10, num_expression_coeffs=10):
         import smplx
+        from native.sam3d_body.loader import smplx_path
 
+        path = smplx_path()
         device = str(device or self.device)
-        key = (asset_key(Path(model_root) / "smplx/SMPLX_NEUTRAL.npz"), device,
-               num_betas, num_expression_coeffs)
+        key = (asset_key(path), device, num_betas, num_expression_coeffs)
         return self.cached("SMPL-X", key, lambda: smplx.SMPLX(
-            str(Path(model_root) / "smplx"), gender="neutral", use_pca=False,
+            str(path), gender="neutral", use_pca=False,
             flat_hand_mean=True, num_betas=num_betas,
             num_expression_coeffs=num_expression_coeffs).to(device).eval())
 
-    def converter(self, model_root, faces, first_vertices, num_frames):
+    def converter(self, faces, first_vertices, num_frames):
         import numpy as np
         from sam_body4d.scripts.offline_app import Conversion, MeshOnlyMHRModel
 
-        model = self.smplx(model_root)
+        model = self.smplx()
         faces = np.asarray(faces, dtype=np.int64)
 
         def build():

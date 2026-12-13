@@ -32,11 +32,18 @@ def main():
         m=importlib.import_module(mod);report['packages'][mod]=getattr(m,'__version__','available')
     for role in ('base','vae','dmd','qwen'):
         if not model(role).is_file():raise FileNotFoundError(model(role))
-    for p in [asset('ego_adapter.safetensors'),asset('body-models')/'smplx/SMPLX_NEUTRAL.npz',asset('body')/'sam3'/'sam3.pt',asset('body')/'sam-3d-body-dinov3'/'model.ckpt',asset('body')/'moge-2-vitl-normal'/'model.pt',asset('pi3x')/'model.safetensors']:
+    import folder_paths
+    from native.pi3x.loader import INT8_FILE
+    from native.moge.loader import INT8_FILE as MOGE_INT8_FILE
+    from native.sam3d_body.loader import INT8_FILE as BODY_INT8_FILE, mhr_path, smplx_path
+    pi3x = folder_paths.get_full_path('detection', INT8_FILE) or asset('pi3x')/'model.safetensors'
+    moge = folder_paths.get_full_path('detection', MOGE_INT8_FILE) or asset('body')/'moge-2-vitl-normal'/'model.pt'
+    body = folder_paths.get_full_path('detection', BODY_INT8_FILE) or asset('body')/'sam-3d-body-dinov3'/'model.ckpt'
+    for p in [asset('ego_adapter.safetensors'),smplx_path(),asset('body')/'sam3'/'sam3.pt',body,mhr_path(),moge,pi3x]:
         if not p.is_file():raise FileNotFoundError(p)
     if not torch.cuda.is_available():raise RuntimeError('A CUDA GPU is required')
     report['gpu']=torch.cuda.get_device_name();report['checks']['cuda']=True
-    backend = read(ROOT/'configs/inference.json')['attention_backend']
+    backend = read(ROOT/'native/inference.json')['attention_backend']
     check_masked_attention(backend)
     report['checks'][f'masked_{backend}_attention']=True
     from pytorch3d.structures import Meshes

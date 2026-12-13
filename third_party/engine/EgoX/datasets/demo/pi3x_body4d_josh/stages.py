@@ -11,6 +11,7 @@ import torch
 from EgoX.datasets.demo.pi3x_body4d_josh.common import (ROOT, body_models_from_npz, check_frames, decode_video, load_npz,
                     main_person_box, mask_boxes, save_json, save_npz, scene_alignment)
 from casual_exo2ego.common import asset
+from native.sam3d_body.loader import mhr_path, smplx_path
 
 
 def array(value):
@@ -120,12 +121,12 @@ def body(args, video, output, camera_path=None, *, frame_data=None, person_track
     # per-role top-level dirs.
     cfg.sam3.ckpt_path = str(asset('body') / 'sam3' / 'sam3.pt')
     cfg.sam_3d_body.ckpt_path = str(asset('body') / 'sam-3d-body-dinov3' / 'model.ckpt')
-    cfg.sam_3d_body.mhr_path = str(asset('body') / 'sam-3d-body-dinov3' / 'assets' / 'mhr_model.pt')
+    cfg.sam_3d_body.mhr_path = str(mhr_path())
     cfg.sam_3d_body.fov_path = str(asset('body') / 'moge-2-vitl-normal' / 'model.pt')
     cfg.completion.enable = False
     cfg.runtime.output_dir = str(output / "body_work")
     cfg.sam_3d_body.batch_size = args.body_batch_size
-    cfg.mhr_2_smplx.body_model_path = str(args.body_model_root)
+    cfg.mhr_2_smplx.body_model_path = str(smplx_path())
     cfg.mhr_2_smplx.enable = True
     cfg.mhr_2_smplx.export_meshes = False
     OmegaConf.save(cfg, output / "body4d.runtime.yaml")
@@ -151,13 +152,13 @@ def body(args, video, output, camera_path=None, *, frame_data=None, person_track
                 self.sam3_3d_body_model = resources.body_estimator(cfg)
             self.pipeline_mask = self.pipeline_rgb = self.depth_model = None
             self.RUNTIME = {"batch_size": args.body_batch_size, "out_obj_ids": [1], "video_fps": fps,
-                "smpl_export": False, "smplx_export": True, "smplx_body_model_path": str(args.body_model_root),
+                "smpl_export": False, "smplx_export": True, "smplx_body_model_path": str(smplx_path()),
                 "smplx_export_meshes": False, "detection_resolution": [256, 512], "completion_resolution": [512, 1024]}
 
         def create_smplx_converter(self, first_mhr_vertices, num_frames):
             if resources is None:
                 return super().create_smplx_converter(first_mhr_vertices, num_frames)
-            return resources.converter(args.body_model_root, self.sam3_3d_body_model.faces,
+            return resources.converter(self.sam3_3d_body_model.faces,
                                        first_mhr_vertices, num_frames)
 
     app = ArrayBodyApp()

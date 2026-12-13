@@ -21,12 +21,11 @@ class FOVEstimator:
 
 
 def load_moge(device, path=""):
-    from moge.model.v2 import MoGeModel
+    # native/moge/loader.py prefers the int8 ConvRot file in models/detection and falls
+    # back to the float checkpoint.
+    from native.moge.loader import load_moge_model
 
-    if path == "":
-        path = "Ruicheng/moge-2-vitl-normal"
-    moge_model = MoGeModel.from_pretrained(path).to(device)
-    return moge_model
+    return load_moge_model(device, path)
 
 
 def run_moge(model, input_image, device):

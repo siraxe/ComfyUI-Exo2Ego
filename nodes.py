@@ -53,7 +53,7 @@ def _frames_image(path):
     return torch.from_numpy(decode_video(path)).float().div_(255)
 
 
-def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_images=None):
+def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_images=None, vae=None):
     """Run the named pipeline stages with receipt caching. Receipts of stages before the
     first named one chain their outputs into the identity, so Encode receipts match the
     historical single-node runs and completed stages never re-run."""
@@ -90,6 +90,12 @@ def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_imag
                     stage_key['clip'] = str(_loader_path(clip) or '')
                 if ref_images:
                     stage_key['ref_images'] = [sha(p) for p in ref_images]
+            if stage == 'vae' and vae is not None:
+                # a different VAE file re-encodes the reference latents
+                vae_path = _loader_path(vae)
+                if vae_path is None:
+                    raise ValueError('The vae input needs a VAE loaded from a checkpoint file')
+                stage_key['vae'] = str(vae_path)
             old = read(receipt) if receipt.is_file() else None
             if old and matches_identity(old, digest(stage_key)) and all(
                     resolve(folder, p).is_file() and sha(resolve(folder, p)) == h for p, h in old['outputs'].items()):
@@ -108,6 +114,8 @@ def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_imag
                                     ref_images=ref_images or ())
                     finally:
                         stages.model = original_model
+                elif stage == 'vae' and vae is not None:
+                    paths = run(folder, checkpoint=vae_path)
                 else:
                     paths = run(folder)
                 outputs = {p: sha(resolve(folder, p)) for p in paths}
@@ -133,12 +141,18 @@ class Exo2EgoPrepare(io.ComfyNode):
                 io.Int.Input("person_id", default=1, min=1, max=3, tooltip="Whose first-person view to generate. The camera stage lists the available ids when the pick is missing."),
                 io.Mask.Input("person_mask", optional=True,
                               tooltip="Manual person pick: a mask over exactly one person on the window's first frame (e.g. LoadImage that frame, use Open in MaskEditor, connect its mask). Replaces auto-detection - the mask's bounding box seeds the tracker directly and the masked person becomes person_id."),
-                io.Int.Input("start_frame", default=0, min=0),
+                io.Int.Input("start_frame", default=0, min=0, tooltip="First frame of the window in the input video; only [start_frame, start_frame + frames) is staged and reconstructed."),
                 io.Int.Input("frames", default=39, min=22, max=107, step=17, tooltip="Window length, snapped to the model's 17n+5 grid (22-107)."),
-                io.Int.Input("width", default=640, min=384, max=1024, step=64, tooltip="Snapped to the nearest native output resolution."),
-                io.Int.Input("height", default=640, min=384, max=1024, step=64, tooltip="Snapped to the nearest native output resolution."),
+                io.Int.Input("width", default=640, min=64, step=64, tooltip="Output width; any multiple of 64 px."),
+                io.Int.Input("height", default=640, min=64, step=64, tooltip="Output height; any multiple of 64 px."),
                 io.Float.Input("ego_fov", default=100.0, min=1.0, max=179.0, tooltip="Horizontal ego field of view in degrees."),
+                io.Float.Input("scale_down_mp", default=0.0, min=0.0, max=4.0, step=0.1,
+                               tooltip="Target megapixels for the body stage's tracking resolution (SAM2 masks, MoGe FOV, Body4D fitting). 0 = the reference 1920-long-side default (~2-4 MP). Lower values are faster; geometry flows through the intrinsics, so results map back to the output size automatically."),
                 io.String.Input("data_root", default="", tooltip="Intermediates live under <data_root>/<video name>/<selection>. Empty uses ComfyUI output/exo2ego."),
+                io.Vae.Input("vae",
+                             tooltip="MiniMax H3 video VAE loader (fp16 or int8). Its encoder runs the vae stage on the rendered references; the same VAE encodes reference images in Exo2Ego Encode."),
+                io.Boolean.Input("estimate_fov", default=True,
+                                 tooltip="Estimate per-frame focal lengths with the MoGe-2 FOV estimator in the body stage. Off skips it entirely; the body fitting then uses SAM-3D-Body's default FOV (focal = image diagonal)."),
             ],
             outputs=[
                 Exo2EgoOptions.Output("options", tooltip="Prepared folder, consumed by Exo2Ego Encode."),
@@ -150,17 +164,17 @@ class Exo2EgoPrepare(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, data_root, person_mask=None):
+    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, scale_down_mp, data_root, vae, person_mask=None, estimate_fov=True):
         from casual_exo2ego.common import ROOT, read, write, sha
         from casual_exo2ego import pipeline
-        from casual_exo2ego.resolution import VALID_SIZES
+        from casual_exo2ego.resolution import output_dimensions
         from EgoX.datasets.davis.video import video_writer
 
-        preset = read(ROOT / 'configs' / 'inference.json')
+        preset = read(ROOT / 'native' / 'inference.json')
         fps = preset['fps']
 
         frames = pipeline.choose_window(video.shape[0], start_frame, min(107, max(22, 17 * ((frames - 5) // 17) + 5)))
-        size = min(VALID_SIZES, key=lambda pair: (pair[0] - width) ** 2 + (pair[1] - height) ** 2)
+        size = output_dimensions((width, height))
         size_key = str(size[0]) if size[0] == size[1] else '{}x{}'.format(*size)
         output_size = size[0] if size[0] == size[1] else list(size)
         if not 0 < ego_fov < 180:
@@ -179,8 +193,13 @@ class Exo2EgoPrepare(io.ComfyNode):
         slug = 'p{}_f{}'.format(person_id, frames)
         if start_frame:
             slug += '_s{}'.format(start_frame)
+        slug += '_w'
+        if not estimate_fov:
+            slug += '_nofov'
         if seed_box is not None:
             slug += '_m{}-{}-{}-{}'.format(*(int(round(v * 1000)) for v in seed_box))
+        if scale_down_mp > 0:
+            slug += '_mp{}'.format(round(scale_down_mp, 2))
         slug += '_' + size_key
         if ego_fov != 100:
             slug += '_fov{}'.format(int(ego_fov))
@@ -193,12 +212,15 @@ class Exo2EgoPrepare(io.ComfyNode):
 
         source = folder / 'source.mp4'
         if not source.is_file():
+            window = video[start_frame:start_frame + frames]
             with video_writer(source, (video.shape[1], video.shape[2]), fps, crf=0) as write_frame:
-                for frame in (video * 255).round().clamp(0, 255).to(torch.uint8).cpu().numpy():
+                for frame in (window * 255).round().clamp(0, 255).to(torch.uint8).cpu().numpy():
                     write_frame(frame)
 
         plan = folder / 'sample.json'
-        config = dict(schema='casual_exo2ego_sample_v1', name=name, track=person_id, start_frame=start_frame,
+        # Only the window is staged, so the stages read it from frame 0; the selection's
+        # original start stays in the folder slug.
+        config = dict(schema='casual_exo2ego_sample_v1', name=name, track=person_id, start_frame=0,
                       frames=frames, fps=fps, source=pipeline.probe(source), source_sha256=sha(source),
                       recipe='davis_{}_hands_first_frame_v1'.format(size_key))
         if output_size != 640:
@@ -207,15 +229,19 @@ class Exo2EgoPrepare(io.ComfyNode):
             config['ego_fov_degrees'] = ego_fov
         if seed_box is not None:
             config['seed_box'] = seed_box
+        if scale_down_mp > 0:
+            config['scale_down_mp'] = round(scale_down_mp, 2)
+        if not estimate_fov:
+            config['estimate_fov'] = False
         if plan.is_file() and read(plan) != config:
             raise ValueError('Input, selection or code changed: choose a new data root ({})'.format(folder))
         write(plan, config)
 
-        _run_stages(folder, pipeline.STAGES[:pipeline.STAGES.index('qwen')])
+        _run_stages(folder, pipeline.STAGES[:pipeline.STAGES.index('qwen')], vae=vae)
 
         renders = [_frames_image(folder / 'renders' / '{}.mp4'.format(role))
                    for role in ('prior', 'body4d', 'lattice', 'exo')]
-        return io.NodeOutput({'folder': str(folder)}, *renders)
+        return io.NodeOutput({'folder': str(folder), 'vae': vae}, *renders)
 
 
 class Exo2EgoEncode(io.ComfyNode):
@@ -230,14 +256,13 @@ class Exo2EgoEncode(io.ComfyNode):
             description="Run the qwen and validate stages on a prepared folder and emit native H3 conditioning: cached Qwen states plus aligned reference latents. Changing the prompt or encoder re-runs only these stages. Reference images add DiT-side visual conditioning rows on top of the prepared bundle.",
             inputs=[
                 Exo2EgoOptions.Input("options"),
-                io.Combo.Input("cpu_offload", options=["default", "true", "false"], default="default", tooltip="Stream the Qwen blocks from host RAM. 'default' follows configs/inference.json."),
+                io.Combo.Input("cpu_offload", options=["default", "true", "false"], default="default", tooltip="Stream the Qwen blocks from host RAM. 'default' follows native/inference.json."),
                 io.String.Input("prompt", default="", optional=True, multiline=True, dynamic_prompts=True,
-                                tooltip="Replacement prompt for the Qwen encoding of the exo view. Empty uses the reference prompt from configs/inference.json. Reference images are named Picture 1..N in prompt order."),
+                                tooltip="Replacement prompt for the Qwen encoding of the exo view. Empty uses the reference prompt from native/inference.json. Reference images are named Picture 1..N in prompt order."),
                 io.Clip.Input("clip", optional=True, tooltip="Optional Qwen3-VL encoder file for the qwen stage. Empty uses the bundled weights/h3 checkpoint."),
-                io.Vae.Input("vae", optional=True, tooltip="MiniMax H3 video VAE, needed when a reference image is connected."),
                 io.Autogrow.Input("ref_images", optional=True,
                                   template=io.Autogrow.TemplatePrefix(
-                                      input=io.Image.Input("ref_image", tooltip="Reference image, shown to the text encoder as Picture N and encoded as a DiT reference block (downscaled to the generation's pixel area)."),
+                                      input=io.Image.Input("ref_image", tooltip="Reference image, shown to the text encoder as Picture N and encoded as a DiT reference block with the VAE connected to Exo2Ego Prepare (downscaled to the generation's pixel area)."),
                                       prefix="ref_image_", min=0, max=9)),
             ],
             outputs=[
@@ -247,7 +272,7 @@ class Exo2EgoEncode(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, options, cpu_offload, prompt, clip, vae=None, ref_images=None):
+    def execute(cls, options, cpu_offload, prompt, clip, ref_images=None):
         from casual_exo2ego.common import read
         from casual_exo2ego import pipeline
         from casual_exo2ego.stages import conditioning_sizes as _conditioning_sizes
@@ -256,7 +281,7 @@ class Exo2EgoEncode(io.ComfyNode):
         offload = {'default': None, 'true': True, 'false': False}[cpu_offload]
         config = read(folder / 'sample.json')
         w_px, h_px = _conditioning_sizes(config)['prior']
-        blocks, ref_paths = _image_refs(folder, ref_images, vae, w_px, h_px)
+        blocks, ref_paths = _image_refs(folder, ref_images, options.get('vae'), w_px, h_px)
         _run_stages(folder, pipeline.STAGES[pipeline.STAGES.index('qwen'):],
                     offload=offload, prompt=prompt, clip=clip, ref_images=ref_paths)
         item = read(folder / 'manifest.json')
@@ -278,7 +303,7 @@ def _image_refs(folder, ref_images, vae, width, height):
         if img is None:
             continue
         if vae is None:
-            raise ValueError('Reference images need the vae input')
+            raise ValueError('Reference images need a VAE connected to Exo2Ego Prepare')
         h, w = int(img.shape[1]), int(img.shape[2])
         scale = min(1.0, math.sqrt((width * height) / (w * h)))
         tw = max(CANVAS_MULTIPLE, round(w * scale / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)

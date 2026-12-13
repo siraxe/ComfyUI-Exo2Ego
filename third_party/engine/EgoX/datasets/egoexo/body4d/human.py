@@ -61,7 +61,7 @@ def reconstruct(data, body_model_root, *, device="cpu", batch_size=8, resources=
                             flat_hand_mean=True, num_betas=params["betas"].shape[1],
                             num_expression_coeffs=params["expression"].shape[1]).to(device).eval()
     else:
-        model = resources.smplx(body_model_root, device=device, num_betas=params["betas"].shape[1],
+        model = resources.smplx(device=device, num_betas=params["betas"].shape[1],
                                 num_expression_coeffs=params["expression"].shape[1])
     vertices, joints = [], []
     previous_tf32 = torch.backends.cuda.matmul.allow_tf32

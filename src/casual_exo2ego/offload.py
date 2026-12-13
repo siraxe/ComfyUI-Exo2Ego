@@ -5,7 +5,7 @@ import argparse
 def add_cpu_offload_argument(parser):
     parser.add_argument(
         '--cpu-offload', action=argparse.BooleanOptionalAction, default=None,
-        help='Stream Qwen and H3 blocks from host RAM. Defaults to cpu_offload in configs/inference.json.',
+        help='Stream Qwen and H3 blocks from host RAM. Defaults to cpu_offload in native/inference.json.',
     )
 
 

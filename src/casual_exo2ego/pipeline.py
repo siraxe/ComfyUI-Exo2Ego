@@ -69,7 +69,7 @@ def prepared_video(video, data_root=None, *, output_root=None, track=1, start=0,
     ego_fov_degrees=float(ego_fov_degrees)
     if not 0<ego_fov_degrees<180: raise ValueError('FOV must be between 0 and 180 degrees')
     info = probe(video)
-    preset = read(ROOT/'configs/inference.json')
+    preset = read(ROOT/'native/inference.json')
     cpu_offload = resolve_cpu_offload(cpu_offload, preset)
     fps = preset['fps']
     frames = choose_window(info['frames'], start, frames, max_frames=max_frames)

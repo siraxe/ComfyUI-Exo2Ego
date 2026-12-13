@@ -20,7 +20,8 @@ REUSE_CLI_RESULTS = False
 LOCK_SH, LOCK_EX, LOCK_NB = 1, 2, 4
 
 def bootstrap():
-    paths = [ROOT/'src', ENGINE, ROOT/'third_party/h3/src',
+    # ROOT itself hosts the native/ helpers (int8 ConvRot loaders and converter).
+    paths = [ROOT, ROOT/'src', ENGINE, ROOT/'third_party/h3/src',
              ENGINE/'sam_body4d/models/sam3', ENGINE/'sam_body4d/models/sam_3d_body',
              ENGINE/'sam_body4d/models/diffusion_vas']
     sys.path[:0] = [str(p) for p in paths]

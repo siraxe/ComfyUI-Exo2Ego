@@ -91,10 +91,13 @@ def render_exo_fisheye(args, inputs, human, display, output, fps):
 
 
 def build_display_assets(args):
+    from pathlib import Path
     from human_model_colorization.smplx_harmonic_vertex_colors import compute_smplx_harmonic_vertex_colors
 
+    model_root = Path(args.body_model_root)
+    model_path = model_root if model_root.suffix == '.npz' else model_root / "smplx/SMPLX_NEUTRAL.npz"
     colored = compute_smplx_harmonic_vertex_colors(
-        model_path=args.body_model_root / "smplx/SMPLX_NEUTRAL.npz", segmentation_path=args.segmentation)
+        model_path=model_path, segmentation_path=args.segmentation)
     # Preserve the historical hand cuts unless the caller requests saved fingers.
     include_hands = not getattr(args, "no_hands", True)
     segmentation = shared.read_json(args.segmentation)

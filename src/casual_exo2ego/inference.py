@@ -136,7 +136,7 @@ def generate(manifest,output_root,steps=50,seed=42,replay=False,*,cpu_offload=No
     if item.get('schema') not in ('casual_exo2ego_conditions_v1', 'casual_ego2exo_conditions_v1'):
         raise ValueError('Unknown conditions manifest')
     if steps<1:raise ValueError('Steps must be positive')
-    preset=read(ROOT/'configs/inference.json')
+    preset=read(ROOT/'native/inference.json')
     if replay:
         # The bundled reference videos used DMD on text and the token refiner.
         preset.update(text_dmd_multiplier=1.0, token_refiner_dmd_multiplier=1.0)
