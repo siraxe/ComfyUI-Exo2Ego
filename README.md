@@ -5,6 +5,7 @@ third-person (exo) video in → first-person (ego) video out, natively on ComfyU
 A video of someone acting in the world goes through body tracking (SAM3 + SAM-3D-Body), scene
 reconstruction (Pi3X), ego camera solve, and reference rendering, and MiniMax-H3 ref2va
 (conditioned on Qwen3-VL states) generates the first-person view via `SamplerCustomAdvanced`.
+Converted (comfy-native) weights: [`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main).
 
 https://github.com/user-attachments/assets/595d1113-77fa-46ed-a5b4-f6980f920025
 
@@ -82,7 +83,7 @@ python convert_ego_adapter.py models/loras/ego_adapter.safetensors
 ```
 
 Converted (comfy-native) checkpoints are published at
-[`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/tree/main) — if present
+[`siraxe/Exo2Ego_comfy`](https://huggingface.co/siraxe/Exo2Ego_comfy/resolve/main/ego_adapter_comfy.safetensors?download=true) — if present
 there, download directly instead of converting.
 
 ## Licenses
