@@ -61,9 +61,149 @@ def save_array(path, value):
     tmp.replace(path)
 
 
-def infer(args, video, folder, resources, source):
+def _corrected_world(c2w_raw, points):
+    # the pose head runs under bf16 autocast, leaving rotations ~1e-3 off orthonormal; project onto SO(3).
+    # depth/points were predicted in the uncorrected camera frames, so the world points get the same
+    # rigid delta (corrected @ orig^T) and camera-space z, i.e. depth, stays exact.
+    u, _, vt = np.linalg.svd(c2w_raw[:, :3, :3])
+    u *= np.sign(np.linalg.det(u @ vt))[:, None, None]
+    corrected = u @ vt
+    delta = np.einsum("nij,nkj->nik", corrected, c2w_raw[:, :3, :3]).astype(np.float32)
+    centers = c2w_raw[:, :3, 3]  # rotate the world points about the camera center, not the origin
+    c2w_raw = c2w_raw.copy()
+    c2w_raw[:, :3, :3] = corrected
+    points = np.einsum("nij,nhwj->nhwi", delta, points - centers[:, None, None]) + centers[:, None, None]
+    return c2w_raw, points
+
+
+def _native_intrinsics(K, hw, source):
+    native = K.copy()
+    # OpenCV resize uses pixel-center mapping: u_native=(u_inference+0.5)*scale-0.5.
+    for axis, scale in enumerate((source["width"] / hw[1], source["height"] / hw[0])):
+        native[:, axis, :] *= scale
+        native[:, axis, 2] += 0.5 * (scale - 1)
+    return native
+
+
+def _save_cameras(folder, c2w, intrinsics, source, hw, metric_scale, geometry):
+    cameras = dict(c2w=c2w,
+                   intrinsics=intrinsics, intrinsics_native=_native_intrinsics(intrinsics, hw, source),
+                   frame_indices=np.arange(len(c2w), dtype=np.int32),
+                   timestamps=np.arange(len(c2w), dtype=np.float64) / source["fps"],
+                   fps=np.float64(source["fps"]),
+                   inference_hw=np.array(hw), native_hw=np.array([source["height"], source["width"]]),
+                   metric_scale=np.float32(metric_scale),
+                   coordinate_system=np.array("OpenCV: x right, y down, z forward; c2w camera-to-world"))
+    with (folder / "cameras.npz.tmp").open("wb") as stream:
+        np.savez_compressed(stream, **cameras)
+    (folder / "cameras.npz.tmp").replace(folder / "cameras.npz")
+
+
+def _chunk_plan(n, chunks):
+    # Windows of `length` frames overlapping by `overlap`; the length is re-derived with the
+    # overlap counted in so the window count stays near `chunks`.
+    length = max(10, -(-n // chunks))
+    for _ in range(5):
+        overlap = max(2, min(length // 4, length - 1))
+        want = max(10, -(-(n + overlap * (chunks - 1)) // chunks))
+        if want == length:
+            break
+        length = want
+    overlap = max(2, min(length // 4, length - 1))
+    windows = []
+    start = 0
+    while start < n:
+        end = min(start + length, n)
+        windows.append((start, end))
+        if end == n:
+            break
+        start = end - overlap
+    return windows
+
+
+def _stitch_transform(world_c2w, chunk_c2w, overlap):
+    # Rigid transform taking the chunk's world frame into the stitched one, averaged over
+    # the overlap frames' camera poses.
+    r = world_c2w[overlap, :3, :3] @ chunk_c2w[:len(overlap), :3, :3].transpose(0, 2, 1)
+    u, _, vt = np.linalg.svd(r.mean(0))
+    u *= np.sign(np.linalg.det(u @ vt))
+    rot = u @ vt
+    t = (world_c2w[overlap, :3, 3] - np.einsum('ij,nj->ni', rot,
+                                               chunk_c2w[:len(overlap), :3, 3])).mean(0)
+    return rot, t
+
+
+def _infer_chunked(args, video, folder, resources, source, chunks, interrupt, start):
+    hw = _choose_resize_hw_from_pixel_limit(source["height"], source["width"], args.pixel_limit, 14)
+    n = source["num_frames"]
+    rgb = decode(video, hw, n)
+    windows = _chunk_plan(n, chunks)
+    print(f"Chunked inference: {n} frames at {hw[1]}x{hw[0]} in {len(windows)} windows "
+          f"({', '.join(f'{begin}-{end}' for begin, end in windows)})", flush=True)
+    depth = np.empty((n, *hw), np.float32)
+    confidence = np.empty((n, *hw), np.float32)
+    points = np.empty((n, *hw, 3), np.float32)
+    c2w = np.empty((n, 4, 4), np.float32)
+    intrinsics = np.empty((n, 3, 3), np.float32)
+    metric_scale = None
+    peak_gib = 0.0
+    tick = time.monotonic()
+    for window, (begin, end) in enumerate(windows):
+        if interrupt:
+            interrupt()
+        torch.cuda.reset_peak_memory_stats(args.device)
+        images = torch.from_numpy(rgb[begin:end]).permute(0, 3, 1, 2).unsqueeze(0).to(args.device, dtype=torch.float32) / 255
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+            pred = resources.model(imgs=images, with_prior=False, head_chunk_size=args.head_chunk_size)
+        torch.cuda.synchronize(args.device)
+        peak_gib = max(peak_gib, torch.cuda.max_memory_allocated(args.device) / 2**30)
+        with torch.inference_mode():
+            K = recover_intrinsic_from_rays_d(pred["rays"][0].float(), force_center_principal_point=True).cpu().numpy()
+            if metric_scale is None:
+                metric_scale = float(pred["metric"].float().cpu())
+        chunk_c2w, chunk_points = _corrected_world(pred["camera_poses"][0].float().cpu().numpy(),
+                                                   pred["points"][0].float().cpu().numpy())
+        chunk_depth = pred["local_points"][0, ..., 2].float().cpu().numpy()
+        chunk_conf = pred["conf"][0, ..., 0].sigmoid().float().cpu().numpy()
+        del pred, images
+        if window:
+            prev_end = windows[window - 1][1]
+            rot, t = _stitch_transform(c2w, chunk_c2w, np.arange(begin, prev_end))
+            chunk_c2w[:, :3, :3] = rot @ chunk_c2w[:, :3, :3]
+            chunk_c2w[:, :3, 3] = np.einsum('ij,nj->ni', rot, chunk_c2w[:, :3, 3]) + t
+            chunk_points = np.einsum('ij,nhwj->nhwi', rot, chunk_points) + t
+        for array in (chunk_depth, chunk_conf, chunk_points):
+            if not np.isfinite(array).all():
+                raise ValueError(f"Non-finite Pi3X output in window {begin}-{end}")
+        # Frames are owned by the first window that predicts them; the overlap frames only anchor the stitch.
+        own = begin if window == 0 else windows[window - 1][1]
+        depth[own:end] = chunk_depth[own - begin:]
+        confidence[own:end] = chunk_conf[own - begin:]
+        points[own:end] = chunk_points[own - begin:]
+        c2w[own:end] = chunk_c2w[own - begin:]
+        intrinsics[own:end] = K[own - begin:]
+        resources.release_temporaries()
+    inference_seconds = time.monotonic() - tick
+    print(f"Inference finished: {inference_seconds:.1f}s, peak {peak_gib:.1f} GiB", flush=True)
+    for name, array in (("depth", depth), ("confidence", confidence), ("points", points)):
+        save_array(folder / f"{name}.npy", array)
+    geometry = ("Overlapping world frames stitched through shared-frame camera poses; "
+                "model-estimated metric scale; no external calibration or Body4D alignment")
+    _save_cameras(folder, c2w, intrinsics, source, hw, metric_scale, geometry)
+    return dict(inference_hw=list(hw), inference_seconds=round(inference_seconds, 3),
+                inference_and_save_seconds=round(time.monotonic() - start, 3), peak_gpu_gib=peak_gib,
+                torch_version=torch.__version__, gpu=torch.cuda.get_device_name(args.device),
+                metric_scale=metric_scale, windows=[list(w) for w in windows],
+                geometry=geometry,
+                intrinsics_description="Per-frame centered pinhole fit to predicted rays, approximate; points.npy preserves exact predicted geometry",
+                rgb_resize="OpenCV INTER_LINEAR, all source frames, no crop")
+
+
+def infer(args, video, folder, resources, source, chunks=1, interrupt=None):
     resources.initialize()
     start = time.monotonic()
+    if chunks > 1:
+        return _infer_chunked(args, video, folder, resources, source, chunks, interrupt, start)
     hw = _choose_resize_hw_from_pixel_limit(source["height"], source["width"], args.pixel_limit, 14)
     rgb = decode(video, hw, source["num_frames"])
     images = torch.from_numpy(rgb).permute(0, 3, 1, 2).unsqueeze(0).to(args.device, dtype=torch.float32) / 255
@@ -78,46 +218,22 @@ def infer(args, video, folder, resources, source):
     print(f"Inference finished: {inference_seconds:.1f}s, peak {peak_gib:.1f} GiB", flush=True)
     with torch.inference_mode():
         K = recover_intrinsic_from_rays_d(pred["rays"][0].float(), force_center_principal_point=True).cpu().numpy()
-    native_K = K.copy()
-    # OpenCV resize uses pixel-center mapping: u_native=(u_inference+0.5)*scale-0.5.
-    for axis, scale in enumerate((source["width"] / hw[1], source["height"] / hw[0])):
-        native_K[:, axis, :] *= scale
-        native_K[:, axis, 2] += 0.5 * (scale - 1)
-    c2w = pred["camera_poses"][0].float().cpu().numpy()
-    # the pose head runs under bf16 autocast, leaving rotations ~1e-3 off orthonormal; project onto SO(3).
-    # depth/points were predicted in the uncorrected camera frames, so the world points get the same
-    # rigid delta (corrected @ orig^T) and camera-space z, i.e. depth, stays exact.
-    u, _, vt = np.linalg.svd(c2w[:, :3, :3])
-    u *= np.sign(np.linalg.det(u @ vt))[:, None, None]
-    corrected = u @ vt
-    delta = np.einsum("nij,nkj->nik", corrected, c2w[:, :3, :3]).astype(np.float32)
-    centers = c2w[:, :3, 3]  # rotate the world points about the camera center, not the origin
-    c2w[:, :3, :3] = corrected
-    for name, tensor in (("depth", pred["local_points"][0, ..., 2]),
-                         ("confidence", pred["conf"][0, ..., 0].sigmoid()),
-                         ("points", pred["points"][0])):
-        array = tensor.float().cpu().numpy()
-        if name == "points":
-            array = np.einsum("nij,nhwj->nhwi", delta, array - centers[:, None, None]) + centers[:, None, None]
+        metric_scale = float(pred["metric"].float().cpu())
+    c2w, corrected_points = _corrected_world(pred["camera_poses"][0].float().cpu().numpy(),
+                                             pred["points"][0].float().cpu().numpy())
+    for name, array in (("depth", pred["local_points"][0, ..., 2].float().cpu().numpy()),
+                        ("confidence", pred["conf"][0, ..., 0].sigmoid().float().cpu().numpy()),
+                        ("points", corrected_points)):
         if not np.isfinite(array).all():
             raise ValueError(f"Non-finite Pi3X {name}")
         save_array(folder / f"{name}.npy", array)
-    cameras = dict(c2w=c2w,
-                   intrinsics=K, intrinsics_native=native_K,
-                   frame_indices=np.arange(len(rgb), dtype=np.int32),
-                   timestamps=np.arange(len(rgb), dtype=np.float64) / source["fps"],
-                   fps=np.float64(source["fps"]),
-                   inference_hw=np.array(hw), native_hw=np.array([source["height"], source["width"]]),
-                   metric_scale=pred["metric"].float().cpu().numpy(),
-                   coordinate_system=np.array("OpenCV: x right, y down, z forward; c2w camera-to-world"))
-    with (folder / "cameras.npz.tmp").open("wb") as stream:
-        np.savez_compressed(stream, **cameras)
-    (folder / "cameras.npz.tmp").replace(folder / "cameras.npz")
+    geometry = "Per-video world frame, model-estimated metric scale; no external calibration or Body4D alignment"
+    _save_cameras(folder, c2w, K, source, hw, metric_scale, geometry)
     return dict(inference_hw=list(hw), inference_seconds=round(inference_seconds, 3),
                 inference_and_save_seconds=round(time.monotonic() - start, 3), peak_gpu_gib=peak_gib,
                 torch_version=torch.__version__, gpu=torch.cuda.get_device_name(args.device),
-                metric_scale=float(cameras["metric_scale"].item()),
-                geometry="Per-video world frame, model-estimated metric scale; no external calibration or Body4D alignment",
+                metric_scale=metric_scale,
+                geometry=geometry,
                 intrinsics_description="Per-frame centered pinhole fit to predicted rays, approximate; points.npy preserves exact predicted geometry",
                 rgb_resize="OpenCV INTER_LINEAR, all source frames, no crop")
 

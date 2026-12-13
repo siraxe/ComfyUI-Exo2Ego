@@ -8,6 +8,7 @@ manifest as native H3 conditioning (precomputed Qwen states + aligned reference 
 and an empty AV latent, so the generation runs on core samplers.
 """
 
+import gc
 import hashlib
 import math
 import sys
@@ -53,7 +54,17 @@ def _frames_image(path):
     return torch.from_numpy(decode_video(path)).float().div_(255)
 
 
-def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_images=None, vae=None):
+def _clear_gpu():
+    """Free a previous queued run's models plus the blocks this process cached. The
+    vendored stages allocate through torch directly, so ComfyUI's model accounting
+    never evicts anything for them and back-to-back runs OOM on the resident
+    generation weights."""
+    comfy.model_management.unload_all_models()
+    comfy.model_management.soft_empty_cache(force=True)
+
+
+def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_images=None, vae=None,
+                scene_chunks=1):
     """Run the named pipeline stages with receipt caching. Receipts of stages before the
     first named one chain their outputs into the identity, so Encode receipts match the
     historical single-node runs and completed stages never re-run."""
@@ -66,6 +77,7 @@ def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_imag
         old = read(receipt) if receipt.is_file() else None
         if old:
             dependencies.update(old['outputs'])
+    _clear_gpu()
     progress = comfy.utils.ProgressBar(len(names))
     # Stage loops raise through this hook when the user stops; an interrupted stage
     # writes no receipt, so the next run resumes from the last completed one.
@@ -96,6 +108,8 @@ def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_imag
                 if vae_path is None:
                     raise ValueError('The vae input needs a VAE loaded from a checkpoint file')
                 stage_key['vae'] = str(vae_path)
+            if stage == 'scene' and scene_chunks > 1:
+                stage_key['scene_chunks'] = scene_chunks
             old = read(receipt) if receipt.is_file() else None
             if old and matches_identity(old, digest(stage_key)) and all(
                     resolve(folder, p).is_file() and sha(resolve(folder, p)) == h for p, h in old['outputs'].items()):
@@ -116,14 +130,22 @@ def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_imag
                         stages.model = original_model
                 elif stage == 'vae' and vae is not None:
                     paths = run(folder, checkpoint=vae_path)
+                elif stage == 'scene' and scene_chunks > 1:
+                    paths = run(folder, chunks=scene_chunks)
                 else:
                     paths = run(folder)
                 outputs = {p: sha(resolve(folder, p)) for p in paths}
                 write(receipt, dict(identity=digest(stage_key), outputs=outputs, seconds=time.monotonic() - began))
+                # The stage dropped its Resources local on return; a collection pass
+                # frees the models it cached and empty_cache returns the VRAM before
+                # the next stage loads (soft_empty_cache alone never collects).
+                gc.collect()
+                comfy.model_management.soft_empty_cache(force=True)
             progress.update_absolute(index + 1)
             dependencies.update(outputs)
     finally:
         stages.interrupt_check = lambda: None
+        comfy.model_management.soft_empty_cache(force=True)
 
 
 class Exo2EgoPrepare(io.ComfyNode):
@@ -148,6 +170,8 @@ class Exo2EgoPrepare(io.ComfyNode):
                 io.Float.Input("ego_fov", default=100.0, min=1.0, max=179.0, tooltip="Horizontal ego field of view in degrees."),
                 io.Float.Input("scale_down_mp", default=0.0, min=0.0, max=4.0, step=0.1,
                                tooltip="Target megapixels for the body stage's tracking resolution (SAM2 masks, MoGe FOV, Body4D fitting). 0 = the reference 1920-long-side default (~2-4 MP). Lower values are faster; geometry flows through the intrinsics, so results map back to the output size automatically."),
+                io.Int.Input("scene_chunks", default=1, min=1, max=16, step=1,
+                             tooltip="Split the scene stage's joint multi-view inference into roughly this many overlapping windows to cap its VRAM (each window's peak scales with its frame count). 1 = the reference single joint pass. Windows are stitched through their shared frames' camera poses, so outputs differ slightly from a joint pass, and changing this re-runs the scene stage and everything after it."),
                 io.String.Input("data_root", default="", tooltip="Intermediates live under <data_root>/<video name>/<selection>. Empty uses ComfyUI output/exo2ego."),
                 io.Vae.Input("vae",
                              tooltip="MiniMax H3 video VAE loader (fp16 or int8). Its encoder runs the vae stage on the rendered references; the same VAE encodes reference images in Exo2Ego Encode."),
@@ -164,7 +188,7 @@ class Exo2EgoPrepare(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, scale_down_mp, data_root, vae, person_mask=None, estimate_fov=True):
+    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, scale_down_mp, scene_chunks, data_root, vae, person_mask=None, estimate_fov=True):
         from casual_exo2ego.common import ROOT, read, write, sha
         from casual_exo2ego import pipeline
         from casual_exo2ego.resolution import output_dimensions
@@ -238,7 +262,8 @@ class Exo2EgoPrepare(io.ComfyNode):
             raise ValueError('Input, selection or code changed: choose a new data root ({})'.format(folder))
         write(plan, config)
 
-        _run_stages(folder, pipeline.STAGES[:pipeline.STAGES.index('qwen')], vae=vae)
+        _run_stages(folder, pipeline.STAGES[:pipeline.STAGES.index('qwen')], vae=vae,
+                    scene_chunks=scene_chunks)
 
         renders = [_frames_image(folder / 'renders' / '{}.mp4'.format(role))
                    for role in ('prior', 'body4d', 'lattice', 'exo')]
@@ -282,6 +307,7 @@ class Exo2EgoEncode(io.ComfyNode):
         offload = {'default': None, 'true': True, 'false': False}[cpu_offload]
         config = read(folder / 'sample.json')
         w_px, h_px = _conditioning_sizes(config)['prior']
+        _clear_gpu()  # Prepare may be cached; don't encode refs next to a resident generation model
         blocks, ref_paths = _image_refs(folder, ref_images, options.get('vae'), w_px, h_px)
         _run_stages(folder, pipeline.STAGES[pipeline.STAGES.index('qwen'):],
                     offload=offload, prompt=prompt, clip=clip, ref_images=ref_paths)
