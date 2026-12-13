@@ -6,6 +6,8 @@ A video of someone acting in the world goes through body tracking (SAM3 + SAM-3D
 reconstruction (Pi3X), ego camera solve, and reference rendering, and MiniMax-H3 ref2va
 (conditioned on Qwen3-VL states) generates the first-person view via `SamplerCustomAdvanced`.
 
+https://github.com/user-attachments/assets/595d1113-77fa-46ed-a5b4-f6980f920025
+
 ## Nodes
 
 - **Exo2Ego Prepare** — runs the reconstruction stages (body/scene/camera/render/vae) on a
@@ -41,7 +43,7 @@ models/exo2ego/               ← body + scene assets (single physical location)
 models/diffusion_models/      ← minimax_h3_ref2va_pruned_int8_convrot.safetensors
 models/vae/                   ← minimax_h3_video_vae_fp16.safetensors
 models/text_encoders/         ← qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
-models/loras/                 ← ego_adapter(_comfy).safetensors, DMD turbo LoRA
+models/loras/                 ← ego_adapter_comfy.safetensors, DMD turbo LoRA
 ```
 
 Prep intermediates live under `output/exo2ego/<video digest>/<selection>/` (or `data_root`),
