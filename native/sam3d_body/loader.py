@@ -13,7 +13,8 @@ from .. import int8_convrot
 
 INT8_FILE = 'sam3d_body_int8_conv.safetensors'
 SMPLX_FILE = 'sam3d_body_SMPLX_NEUTRAL.npz'
-MHR_FILE = 'sam3d_body_mhr_model.pt'
+MHR_FILE = 'sam3d_body_mhr_model.safetensors'
+MHR_TORCHSCRIPT = 'sam3d_body_mhr_model.pt'
 CONFIG_FILE = 'model_config.yaml'
 SEGMENTATION_FILE = 'smplx_vert_segmentation.json'
 
@@ -34,7 +35,11 @@ def smplx_path():
 
 
 def mhr_path():
-    return _detection_file(MHR_FILE)
+    """The converted safetensors rig, or the legacy TorchScript archive when only it exists."""
+    path = folder_paths.get_full_path('detection', MHR_FILE)
+    if path is not None:
+        return Path(path)
+    return _detection_file(MHR_TORCHSCRIPT)
 
 
 def config_path():

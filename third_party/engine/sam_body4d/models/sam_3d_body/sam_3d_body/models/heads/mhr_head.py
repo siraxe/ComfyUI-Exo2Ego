@@ -113,10 +113,10 @@ class MHRHead(nn.Module):
                 lod=1,
             )
         else:
-            self.mhr = torch.jit.load(
-                mhr_model_path,
-                map_location=("cuda" if torch.cuda.is_available() else "cpu"),
-            )
+            # Core ComfyUI's Python MHR rig when the converted safetensors exists; the
+            # TorchScript archive otherwise.
+            from native.sam3d_body.mhr import load_mhr_rig
+            self.mhr = load_mhr_rig(mhr_model_path)
 
         for param in self.mhr.parameters():
             param.requires_grad = False

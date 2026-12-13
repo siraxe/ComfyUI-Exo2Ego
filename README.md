@@ -42,7 +42,7 @@ models/detection/             ← stage checkpoints (single files, int8 ConvRot)
 ├── moge2_int8_conv.safetensors       per-frame FOV
 ├── sam3_int8_conv.safetensors        tracking
 ├── sam3d_body_SMPLX_NEUTRAL.npz      SMPL-X neutral model
-└── sam3d_body_mhr_model.pt           MHR body model
+└── sam3d_body_mhr_model.safetensors  MHR body model (native MHRRig, no TorchScript)
 
 models/diffusion_models/      ← minimax_h3_ref2va_pruned_int8_convrot.safetensors
 models/vae/                   ← minimax_h3_video_vae_fp16.safetensors (or _int8_convrot)
@@ -74,7 +74,7 @@ stage receipts make re-runs resume.
 | [`moge2_int8_conv.safetensors`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/moge2_int8_conv.safetensors) | MoGe-2 FOV model (Ruicheng/moge-2-vitl-normal) |
 | [`sam3_int8_conv.safetensors`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/sam3_int8_conv.safetensors) | SAM 3 tracking (facebook/sam3, gated; mirror jetjodh/sam3) |
 | [`sam3d_body_SMPLX_NEUTRAL.npz`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/sam3d_body_SMPLX_NEUTRAL.npz) | SMPL-X neutral (smpl-x.is.tue.mpg.de, research-only) |
-| [`sam3d_body_mhr_model.pt`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/sam3d_body_mhr_model.pt) | MHR body model from the SAM-3D-Body release |
+| [`sam3d_body_mhr_model.safetensors`](https://huggingface.co/siraxe/Exo2Ego_comfy/blob/main/models/detection/sam3d_body_mhr_model.safetensors) | MHR body model from the SAM-3D-Body release (TorchScript converted to safetensors, bit-exact) |
 
 `model_config.yaml` (body architecture) and `smplx_vert_segmentation.json` ship with the node
 in `native/sam3d_body/`; the float checkpoints are only needed to regenerate the int8 files.
@@ -88,7 +88,8 @@ python convert_ego_adapter.py models/loras/ego_adapter.safetensors   # → ego_a
 ```
 
 The stage checkpoints are single files in the same `int8_tensorwise` + ConvRot layout as the
-H3 release. Loaders in `native/<model>/loader.py` swap the profiled Linear layers onto comfy
+H3 release (the MHR rig is a plain safetensors conversion, loaded with ComfyUI's native
+`MHRRig`). Loaders in `native/<model>/loader.py` swap the profiled Linear layers onto comfy
 ops and fall back to float checkpoints when a file is absent; regeneration and parity tests
 live under `native/testing/<model>/`.
 
