@@ -6,6 +6,8 @@ A video of someone acting in the world goes through body tracking (SAM3 + SAM-3D
 reconstruction (Pi3X), ego camera solve, and reference rendering, and MiniMax-H3 ref2va
 (conditioned on Qwen3-VL states) generates the first-person view via `SamplerCustomAdvanced`.
 
+https://github.com/user-attachments/assets/595d1113-77fa-46ed-a5b4-f6980f920025
+
 ## Nodes
 
 - **Exo2Ego Prepare** — runs the reconstruction stages (body/scene/camera/render/vae) on a
