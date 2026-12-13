@@ -115,10 +115,13 @@ def body(args, video, output, camera_path=None, *, frame_data=None, person_track
     check_frames(camera, frames)
     cfg = OmegaConf.load(ROOT / "sam_body4d/configs/body4d.yaml")
     cfg.paths.ckpt_root = str(args.sam_checkpoint_root)
-    cfg.sam3.ckpt_path = str(asset('sam3') / 'sam3.pt')
-    cfg.sam_3d_body.ckpt_path = str(asset('sam-3d-body-dinov3') / 'model.ckpt')
-    cfg.sam_3d_body.mhr_path = str(asset('sam-3d-body-dinov3') / 'assets' / 'mhr_model.pt')
-    cfg.sam_3d_body.fov_path = str(asset('moge-2-vitl-normal') / 'model.pt')
+    # Resolve assets through the pack's body root (see the davis adapter for context):
+    # ComfyUI's models/exo2ego/body and the repo's weights/body both work without
+    # per-role top-level dirs.
+    cfg.sam3.ckpt_path = str(asset('body') / 'sam3' / 'sam3.pt')
+    cfg.sam_3d_body.ckpt_path = str(asset('body') / 'sam-3d-body-dinov3' / 'model.ckpt')
+    cfg.sam_3d_body.mhr_path = str(asset('body') / 'sam-3d-body-dinov3' / 'assets' / 'mhr_model.pt')
+    cfg.sam_3d_body.fov_path = str(asset('body') / 'moge-2-vitl-normal' / 'model.pt')
     cfg.completion.enable = False
     cfg.runtime.output_dir = str(output / "body_work")
     cfg.sam_3d_body.batch_size = args.body_batch_size

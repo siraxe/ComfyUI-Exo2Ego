@@ -48,28 +48,40 @@ def read_frames(video, long_side, source):
     return np.stack(frames)
 
 
-def track(args, video, frames, cfg, resources):
+def track(args, video, frames, cfg, resources, seed_box=None, track_id=1):
     from PIL import Image
+
     from sam3.model.sam3_image_processor import Sam3Processor
 
     model, tracker = resources.sam3(cfg)
-    processor = Sam3Processor(model.detector, confidence_threshold=args.person_score, device=args.device)
-    seed = None
     n, h, w = frames.shape[:3]
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-        for i, rgb in enumerate(frames):
-            detection = processor.set_image(Image.fromarray(rgb))
-            detection = processor.set_text_prompt("person", detection)
-            people = largest_people(detection["boxes"].float().cpu().numpy(),
-                                    detection["scores"].float().cpu().numpy(),
-                                    (h, w), args.min_person_area, args.person_score, args.max_people)
-            if people:
-                seed = i, people
-                break
-        if seed is None:
-            raise RuntimeError("No qualifying person detected in any frame")
-        index, people = seed
-        print(f"  Selected {len(people)} people at frame {index}, ranked by box area", flush=True)
+        if seed_box is not None:
+            # Normalized first-frame box from a hand-painted mask replaces detection.
+            box = [min(max(value * limit, 0.0), float(limit))
+                   for value, limit in zip(seed_box, (w, h, w, h))]
+            if box[2] - box[0] < 2 or box[3] - box[1] < 2:
+                raise ValueError("Person mask box is too small at the tracking resolution")
+            index = 0
+            people = [dict(track_id=track_id, seed_box_xyxy=box, seed_score=1.0,
+                           seed_box_area=float((box[2] - box[0]) * (box[3] - box[1])))]
+            print(f"  Manual person box {[round(v, 1) for v in box]} on frame 0", flush=True)
+        else:
+            processor = Sam3Processor(model.detector, confidence_threshold=args.person_score, device=args.device)
+            seed = None
+            for i, rgb in enumerate(frames):
+                detection = processor.set_image(Image.fromarray(rgb))
+                detection = processor.set_text_prompt("person", detection)
+                people = largest_people(detection["boxes"].float().cpu().numpy(),
+                                        detection["scores"].float().cpu().numpy(),
+                                        (h, w), args.min_person_area, args.person_score, args.max_people)
+                if people:
+                    seed = i, people
+                    break
+            if seed is None:
+                raise RuntimeError("No qualifying person detected in any frame")
+            index, people = seed
+            print(f"  Selected {len(people)} people at frame {index}, ranked by box area", flush=True)
         state = tracker.init_state(video_path=str(video), offload_video_to_cpu=True)
         if state["num_frames"] != n:
             raise ValueError("SAM tracker and video decoder disagree on frame count")
@@ -94,7 +106,9 @@ def track(args, video, frames, cfg, resources):
             raise ValueError("SAM tracker did not return every input frame")
         del state
     return masks, dict(track_ids=[p["track_id"] for p in people], people=people, seed_frame=index,
-        max_people=args.max_people, selection="up to three largest qualifying person boxes in first frame with detections",
+        max_people=args.max_people,
+        selection="manual mask box on the window's first frame" if seed_box is not None
+                  else "up to three largest qualifying person boxes in first frame with detections",
         tracking_image_hw=[h, w])
 
 
@@ -117,7 +131,8 @@ def infer(args, video, folder, resources, source, *, tracking=None):
     cfg.sam_3d_body.ckpt_path = str(asset('body') / 'sam-3d-body-dinov3' / 'model.ckpt')
     cfg.sam_3d_body.mhr_path = str(asset('body') / 'sam-3d-body-dinov3' / 'assets' / 'mhr_model.pt')
     cfg.sam_3d_body.fov_path = str(asset('body') / 'moge-2-vitl-normal' / 'model.pt')
-    masks, selection = track(args, video, frames, cfg, resources) if tracking is None else tracking
+    masks, selection = (track(args, video, frames, cfg, resources, seed_box=source.get("seed_box"),
+                              track_id=source["track"]) if tracking is None else tracking)
     if tracking is not None and torch.cuda.get_device_properties(0).major >= 8:
         # SAM3's builder normally enables TF32 before MoGe; retain that policy
         # when the SAM3 CUDA context has already exited in a separate process.

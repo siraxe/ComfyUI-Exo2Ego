@@ -131,6 +131,8 @@ class Exo2EgoPrepare(io.ComfyNode):
             inputs=[
                 io.Image.Input("video", tooltip="Source frames of a third-person video, e.g. from VHS LoadVideo."),
                 io.Int.Input("person_id", default=1, min=1, max=3, tooltip="Whose first-person view to generate. The camera stage lists the available ids when the pick is missing."),
+                io.Mask.Input("person_mask", optional=True,
+                              tooltip="Manual person pick: a mask over exactly one person on the window's first frame (e.g. LoadImage that frame, use Open in MaskEditor, connect its mask). Replaces auto-detection - the mask's bounding box seeds the tracker directly and the masked person becomes person_id."),
                 io.Int.Input("start_frame", default=0, min=0),
                 io.Int.Input("frames", default=39, min=22, max=107, step=17, tooltip="Window length, snapped to the model's 17n+5 grid (22-107)."),
                 io.Int.Input("width", default=640, min=384, max=1024, step=64, tooltip="Snapped to the nearest native output resolution."),
@@ -148,7 +150,7 @@ class Exo2EgoPrepare(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, data_root):
+    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, data_root, person_mask=None):
         from casual_exo2ego.common import ROOT, read, write, sha
         from casual_exo2ego import pipeline
         from casual_exo2ego.resolution import VALID_SIZES
@@ -163,11 +165,22 @@ class Exo2EgoPrepare(io.ComfyNode):
         output_size = size[0] if size[0] == size[1] else list(size)
         if not 0 < ego_fov < 180:
             raise ValueError('FOV must be between 0 and 180 degrees')
+        seed_box = None
+        if person_mask is not None:
+            mask = person_mask[0] if person_mask.dim() == 3 else person_mask
+            ys, xs = torch.where(mask > 0.5)
+            if not len(ys):
+                raise ValueError('Empty person mask: paint over exactly one person on the first frame of the window')
+            mask_h, mask_w = mask.shape
+            seed_box = [round(float(v), 3) for v in (xs.min() / mask_w, ys.min() / mask_h,
+                                                     (xs.max() + 1) / mask_w, (ys.max() + 1) / mask_h)]
 
         # Stage outputs are window-specific, so each selection gets its own folder under the video.
         slug = 'p{}_f{}'.format(person_id, frames)
         if start_frame:
             slug += '_s{}'.format(start_frame)
+        if seed_box is not None:
+            slug += '_m{}-{}-{}-{}'.format(*(int(round(v * 1000)) for v in seed_box))
         slug += '_' + size_key
         if ego_fov != 100:
             slug += '_fov{}'.format(int(ego_fov))
@@ -192,6 +205,8 @@ class Exo2EgoPrepare(io.ComfyNode):
             config['output_size'] = output_size
         if ego_fov != 100:
             config['ego_fov_degrees'] = ego_fov
+        if seed_box is not None:
+            config['seed_box'] = seed_box
         if plan.is_file() and read(plan) != config:
             raise ValueError('Input, selection or code changed: choose a new data root ({})'.format(folder))
         write(plan, config)

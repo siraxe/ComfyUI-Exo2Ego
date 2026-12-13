@@ -40,7 +40,7 @@ def body(folder):
     args.sam_checkpoint_root=asset('body');args.body_model_root=asset('body-models')
     output=folder/'body'/c['name'];output.mkdir(parents=True,exist_ok=True)
     resources=inference.Resources('cuda:0');resources.initialize()
-    info=dict(c['source'],num_frames=c['source']['frames'],track=c['track'])
+    info=dict(c['source'],num_frames=c['source']['frames'],track=c['track'],seed_box=c.get('seed_box'))
     tracking=None
     if 'tracking_cache' in c:
         from .tracking import load

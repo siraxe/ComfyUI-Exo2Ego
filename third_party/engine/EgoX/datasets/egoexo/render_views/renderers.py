@@ -93,9 +93,14 @@ class Resources:
         self.smplh = self.body4d = None
 
     def body_args(self, kind='body4d'):
+        # The SMPL-X model pack lives in one place: ComfyUI's models/exo2ego/body-models
+        # (the repo's weights/body-models via the shared resolver).
+        from casual_exo2ego.common import asset
+
+        models = asset('body-models')
         return SimpleNamespace(**body_style(self, kind), device=self.device,
-            body_model_root=REPO/'sam_body4d/body_models',
-            segmentation=REPO/'sam_body4d/body_models/smplx_vert_segmentation.json')
+            body_model_root=models,
+            segmentation=models/'smplx_vert_segmentation.json')
 
     def body4d_assets(self):
         if self.body4d is None:
