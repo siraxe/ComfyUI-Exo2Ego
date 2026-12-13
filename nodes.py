@@ -64,7 +64,7 @@ def _clear_gpu():
 
 
 def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_images=None, vae=None,
-                scene_chunks=1):
+                scene_chunks=1, pi3x_mp=None):
     """Run the named pipeline stages with receipt caching. Receipts of stages before the
     first named one chain their outputs into the identity, so Encode receipts match the
     historical single-node runs and completed stages never re-run."""
@@ -108,8 +108,11 @@ def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_imag
                 if vae_path is None:
                     raise ValueError('The vae input needs a VAE loaded from a checkpoint file')
                 stage_key['vae'] = str(vae_path)
+            budget = None if pi3x_mp is None else int(round(pi3x_mp * 1e6))
             if stage == 'scene' and scene_chunks > 1:
                 stage_key['scene_chunks'] = scene_chunks
+            if stage == 'scene' and budget not in (None, 255000):
+                stage_key['pi3x_mp'] = budget
             old = read(receipt) if receipt.is_file() else None
             if old and matches_identity(old, digest(stage_key)) and all(
                     resolve(folder, p).is_file() and sha(resolve(folder, p)) == h for p, h in old['outputs'].items()):
@@ -130,8 +133,13 @@ def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_imag
                         stages.model = original_model
                 elif stage == 'vae' and vae is not None:
                     paths = run(folder, checkpoint=vae_path)
-                elif stage == 'scene' and scene_chunks > 1:
-                    paths = run(folder, chunks=scene_chunks)
+                elif stage == 'scene':
+                    kwargs = {}
+                    if scene_chunks > 1:
+                        kwargs['chunks'] = scene_chunks
+                    if budget not in (None, 255000):
+                        kwargs['pixel_limit'] = budget
+                    paths = run(folder, **kwargs)
                 else:
                     paths = run(folder)
                 outputs = {p: sha(resolve(folder, p)) for p in paths}
@@ -172,6 +180,8 @@ class Exo2EgoPrepare(io.ComfyNode):
                                tooltip="Target megapixels for the body stage's tracking resolution (SAM2 masks, MoGe FOV, Body4D fitting). 0 = the reference 1920-long-side default (~2-4 MP). Lower values are faster; geometry flows through the intrinsics, so results map back to the output size automatically."),
                 io.Int.Input("scene_chunks", default=1, min=1, max=16, step=1,
                              tooltip="Split the scene stage's joint multi-view inference into roughly this many overlapping windows to cap its VRAM (each window's peak scales with its frame count). 1 = the reference single joint pass. Windows are stitched through their shared frames' camera poses, so outputs differ slightly from a joint pass, and changing this re-runs the scene stage and everything after it."),
+                io.Float.Input("pi3x_mp", default=0.255, min=0.02, max=4.0, step=0.005,
+                               tooltip="Pixel budget for the scene stage's Pi3X reconstruction, in megapixels per frame. 0.255 = the reference budget (378x574 at 16:9); the frame snaps down to the model's patch grid (multiples of 14) under the budget and is never upscaled. Higher values give finer depth/points but scale VRAM roughly with the pixel count - use scene_chunks to cap it. Changing this re-runs the scene stage and everything after it."),
                 io.String.Input("data_root", default="", tooltip="Intermediates live under <data_root>/<video name>/<selection>. Empty uses ComfyUI output/exo2ego."),
                 io.Vae.Input("vae",
                              tooltip="MiniMax H3 video VAE loader (fp16 or int8). Its encoder runs the vae stage on the rendered references; the same VAE encodes reference images in Exo2Ego Encode."),
@@ -188,7 +198,7 @@ class Exo2EgoPrepare(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, scale_down_mp, scene_chunks, data_root, vae, person_mask=None, estimate_fov=True):
+    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, scale_down_mp, scene_chunks, pi3x_mp, data_root, vae, person_mask=None, estimate_fov=True):
         from casual_exo2ego.common import ROOT, read, write, sha
         from casual_exo2ego import pipeline
         from casual_exo2ego.resolution import output_dimensions
@@ -263,7 +273,7 @@ class Exo2EgoPrepare(io.ComfyNode):
         write(plan, config)
 
         _run_stages(folder, pipeline.STAGES[:pipeline.STAGES.index('qwen')], vae=vae,
-                    scene_chunks=scene_chunks)
+                    scene_chunks=scene_chunks, pi3x_mp=pi3x_mp)
 
         renders = [_frames_image(folder / 'renders' / '{}.mp4'.format(role))
                    for role in ('prior', 'body4d', 'lattice', 'exo')]

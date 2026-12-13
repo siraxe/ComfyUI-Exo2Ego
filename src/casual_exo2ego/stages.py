@@ -66,10 +66,10 @@ def body(folder):
     write(output/'complete.json',dict(source=str(folder/'source.mp4'),signature=c['source_sha256'],**checks))
     return saved(folder,[output/n for n in ('body.npz','camera.npz','masks.npz','people.json','overlay.mp4','overlay.jpg','complete.json')])
 
-def scene(folder, chunks=1):
+def scene(folder, chunks=1, pixel_limit=255000):
     from EgoX.datasets.davis.pi3x import inference
     c=read(folder/'sample.json');output=folder/'scene'/c['name'];output.mkdir(parents=True,exist_ok=True)
-    args=SimpleNamespace(checkpoint=asset('pi3x'),device='cuda:0',pixel_limit=255000,head_chunk_size=8,
+    args=SimpleNamespace(checkpoint=asset('pi3x'),device='cuda:0',pixel_limit=pixel_limit,head_chunk_size=8,
                          confidence_threshold=.1,max_cloud_points=500000)
     info=dict(c['source'],num_frames=c['source']['frames'],fps=c['fps'])
     resources=inference.Resources(args)
