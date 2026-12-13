@@ -1,0 +1,378 @@
+"""Exo2Ego nodes: third-person video -> prepared H3 conditioning bundle -> first-person video.
+
+Exo2EgoPrepare stages the input frames as source.mp4, writes sample.json and runs the
+vendored body/scene/camera/render/vae reconstruction stages in-process, handing the
+prepared folder to Exo2EgoEncode through the options output. Encode runs the qwen and
+validate stages (optionally re-encoding a replacement prompt or encoder) and emits the
+manifest as native H3 conditioning (precomputed Qwen states + aligned reference latents)
+and an empty AV latent, so the generation runs on core samplers.
+"""
+
+import hashlib
+import math
+import sys
+import time
+import types
+from pathlib import Path
+
+import torch
+import folder_paths
+import comfy.model_management
+import comfy.utils
+from comfy_api.latest import io
+
+# The vendored stages take advisory fcntl locks; Windows has no fcntl and nothing
+# here runs concurrent writers, so a no-op module stands in.
+if sys.platform == 'win32' and 'fcntl' not in sys.modules:
+    fcntl_shim = types.ModuleType('fcntl')
+    fcntl_shim.LOCK_SH, fcntl_shim.LOCK_EX, fcntl_shim.LOCK_NB, fcntl_shim.LOCK_UN = 1, 2, 4, 8
+    fcntl_shim.flock = lambda fd, op: None
+    sys.modules['fcntl'] = fcntl_shim
+
+Exo2EgoOptions = io.Custom("EXO2EGO_OPTIONS")
+
+
+def _video_name(video):
+    sample = video[::max(1, video.shape[0] // 16)].cpu().numpy()
+    digest = hashlib.sha256(sample.tobytes() + str(tuple(video.shape)).encode()).hexdigest()[:16]
+    return 'exo2ego_' + digest
+
+
+def _loader_path(value):
+    """The safetensors file a core loader opened for a MODEL/CLIP/VAE, when addressable."""
+    patcher = getattr(value, 'patcher', value)
+    init = patcher.cached_patcher_init
+    if init is None:
+        return None
+    first = init[1][0]
+    return Path(first[0] if isinstance(first, (list, tuple)) else first)
+
+
+def _frames_image(path):
+    from casual_exo2ego.stages import decode_video
+    return torch.from_numpy(decode_video(path)).float().div_(255)
+
+
+def _run_stages(folder, names, *, offload=None, prompt=None, clip=None, ref_images=None):
+    """Run the named pipeline stages with receipt caching. Receipts of stages before the
+    first named one chain their outputs into the identity, so Encode receipts match the
+    historical single-node runs and completed stages never re-run."""
+    from casual_exo2ego.common import read, write, sha, resolve, matches_identity, digest, code_identity
+    from casual_exo2ego import pipeline, stages
+
+    dependencies = {'source.mp4': sha(folder / 'source.mp4')}
+    for stage in pipeline.STAGES[:pipeline.STAGES.index(names[0])]:
+        receipt = folder / 'stages' / '{}.json'.format(stage)
+        old = read(receipt) if receipt.is_file() else None
+        if old:
+            dependencies.update(old['outputs'])
+    progress = comfy.utils.ProgressBar(len(names))
+    # Stage loops raise through this hook when the user stops; an interrupted stage
+    # writes no receipt, so the next run resumes from the last completed one.
+    stages.interrupt_check = comfy.model_management.throw_exception_if_processing_interrupted
+    try:
+        for index, stage in enumerate(names):
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            # The stages were written to run in separate processes; body's SAM3 path
+            # enables matmul TF32 globally, and the fp32-sensitive scene/camera stages
+            # expect PyTorch's default (off) in their own process.
+            torch.backends.cuda.matmul.allow_tf32 = False
+            receipt = folder / 'stages' / '{}.json'.format(stage)
+            stage_key = dict(config=read(folder / 'sample.json'), stage=stage,
+                             dependencies=dependencies, implementation=code_identity())
+            if stage == 'qwen':
+                # a changed prompt, encoder or reference image only re-encodes: the qwen receipt identity carries them
+                if offload:
+                    stage_key['cpu_offload'] = True
+                if prompt:
+                    stage_key['prompt'] = prompt
+                if clip is not None:
+                    stage_key['clip'] = str(_loader_path(clip) or '')
+                if ref_images:
+                    stage_key['ref_images'] = [sha(p) for p in ref_images]
+            old = read(receipt) if receipt.is_file() else None
+            if old and matches_identity(old, digest(stage_key)) and all(
+                    resolve(folder, p).is_file() and sha(resolve(folder, p)) == h for p, h in old['outputs'].items()):
+                outputs = old['outputs']
+            else:
+                receipt.unlink(missing_ok=True)
+                began = time.monotonic()
+                run = getattr(stages, stage)
+                if stage == 'qwen':
+                    original_model = stages.model
+                    clip_path = _loader_path(clip) if clip is not None else None
+                    if clip_path is not None:
+                        stages.model = lambda name: clip_path
+                    try:
+                        paths = run(folder, cpu_offload=offload, prompt=prompt or None,
+                                    ref_images=ref_images or ())
+                    finally:
+                        stages.model = original_model
+                else:
+                    paths = run(folder)
+                outputs = {p: sha(resolve(folder, p)) for p in paths}
+                write(receipt, dict(identity=digest(stage_key), outputs=outputs, seconds=time.monotonic() - began))
+            progress.update_absolute(index + 1)
+            dependencies.update(outputs)
+    finally:
+        stages.interrupt_check = lambda: None
+
+
+class Exo2EgoPrepare(io.ComfyNode):
+    """Stage a source window through the reconstruction stages."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="Exo2EgoPrepare",
+            display_name="Exo2Ego Prepare",
+            category="exo2ego",
+            description="Run the body, scene, camera, render and vae stages on a third-person video window. Exo2Ego Encode turns the prepared folder into sampler conditioning.",
+            inputs=[
+                io.Image.Input("video", tooltip="Source frames of a third-person video, e.g. from VHS LoadVideo."),
+                io.Int.Input("person_id", default=1, min=1, max=3, tooltip="Whose first-person view to generate. The camera stage lists the available ids when the pick is missing."),
+                io.Int.Input("start_frame", default=0, min=0),
+                io.Int.Input("frames", default=39, min=22, max=107, step=17, tooltip="Window length, snapped to the model's 17n+5 grid (22-107)."),
+                io.Int.Input("width", default=640, min=384, max=1024, step=64, tooltip="Snapped to the nearest native output resolution."),
+                io.Int.Input("height", default=640, min=384, max=1024, step=64, tooltip="Snapped to the nearest native output resolution."),
+                io.Float.Input("ego_fov", default=100.0, min=1.0, max=179.0, tooltip="Horizontal ego field of view in degrees."),
+                io.String.Input("data_root", default="", tooltip="Intermediates live under <data_root>/<video name>/<selection>. Empty uses ComfyUI output/exo2ego."),
+            ],
+            outputs=[
+                Exo2EgoOptions.Output("options", tooltip="Prepared folder, consumed by Exo2Ego Encode."),
+                io.Image.Output("prior", tooltip="Projected ego view of the source."),
+                io.Image.Output("body4d", tooltip="Body4D render of the selected person."),
+                io.Image.Output("lattice", tooltip="Lattice grid anchored at the first selected frame."),
+                io.Image.Output("exo", tooltip="The selected source window."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, video, person_id, start_frame, frames, width, height, ego_fov, data_root):
+        from casual_exo2ego.common import ROOT, read, write, sha
+        from casual_exo2ego import pipeline
+        from casual_exo2ego.resolution import VALID_SIZES
+        from EgoX.datasets.davis.video import video_writer
+
+        preset = read(ROOT / 'configs' / 'inference.json')
+        fps = preset['fps']
+
+        frames = pipeline.choose_window(video.shape[0], start_frame, min(107, max(22, 17 * ((frames - 5) // 17) + 5)))
+        size = min(VALID_SIZES, key=lambda pair: (pair[0] - width) ** 2 + (pair[1] - height) ** 2)
+        size_key = str(size[0]) if size[0] == size[1] else '{}x{}'.format(*size)
+        output_size = size[0] if size[0] == size[1] else list(size)
+        if not 0 < ego_fov < 180:
+            raise ValueError('FOV must be between 0 and 180 degrees')
+
+        # Stage outputs are window-specific, so each selection gets its own folder under the video.
+        slug = 'p{}_f{}'.format(person_id, frames)
+        if start_frame:
+            slug += '_s{}'.format(start_frame)
+        slug += '_' + size_key
+        if ego_fov != 100:
+            slug += '_fov{}'.format(int(ego_fov))
+        name = _video_name(video)
+        if data_root:
+            folder = Path(data_root).resolve() / name / slug
+        else:
+            folder = Path(folder_paths.get_output_directory()) / 'exo2ego' / name / slug
+        folder.mkdir(parents=True, exist_ok=True)
+
+        source = folder / 'source.mp4'
+        if not source.is_file():
+            with video_writer(source, (video.shape[1], video.shape[2]), fps, crf=0) as write_frame:
+                for frame in (video * 255).round().clamp(0, 255).to(torch.uint8).cpu().numpy():
+                    write_frame(frame)
+
+        plan = folder / 'sample.json'
+        config = dict(schema='casual_exo2ego_sample_v1', name=name, track=person_id, start_frame=start_frame,
+                      frames=frames, fps=fps, source=pipeline.probe(source), source_sha256=sha(source),
+                      recipe='davis_{}_hands_first_frame_v1'.format(size_key))
+        if output_size != 640:
+            config['output_size'] = output_size
+        if ego_fov != 100:
+            config['ego_fov_degrees'] = ego_fov
+        if plan.is_file() and read(plan) != config:
+            raise ValueError('Input, selection or code changed: choose a new data root ({})'.format(folder))
+        write(plan, config)
+
+        _run_stages(folder, pipeline.STAGES[:pipeline.STAGES.index('qwen')])
+
+        renders = [_frames_image(folder / 'renders' / '{}.mp4'.format(role))
+                   for role in ('prior', 'body4d', 'lattice', 'exo')]
+        return io.NodeOutput({'folder': str(folder)}, *renders)
+
+
+class Exo2EgoEncode(io.ComfyNode):
+    """Turn a prepared folder into native H3 conditioning for the samplers."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="Exo2EgoEncode",
+            display_name="Exo2Ego Encode",
+            category="exo2ego",
+            description="Run the qwen and validate stages on a prepared folder and emit native H3 conditioning: cached Qwen states plus aligned reference latents. Changing the prompt or encoder re-runs only these stages. Reference images add DiT-side visual conditioning rows on top of the prepared bundle.",
+            inputs=[
+                Exo2EgoOptions.Input("options"),
+                io.Combo.Input("cpu_offload", options=["default", "true", "false"], default="default", tooltip="Stream the Qwen blocks from host RAM. 'default' follows configs/inference.json."),
+                io.String.Input("prompt", default="", optional=True, multiline=True, dynamic_prompts=True,
+                                tooltip="Replacement prompt for the Qwen encoding of the exo view. Empty uses the reference prompt from configs/inference.json. Reference images are named Picture 1..N in prompt order."),
+                io.Clip.Input("clip", optional=True, tooltip="Optional Qwen3-VL encoder file for the qwen stage. Empty uses the bundled weights/h3 checkpoint."),
+                io.Vae.Input("vae", optional=True, tooltip="MiniMax H3 video VAE, needed when a reference image is connected."),
+                io.Autogrow.Input("ref_images", optional=True,
+                                  template=io.Autogrow.TemplatePrefix(
+                                      input=io.Image.Input("ref_image", tooltip="Reference image, shown to the text encoder as Picture N and encoded as a DiT reference block (downscaled to the generation's pixel area)."),
+                                      prefix="ref_image_", min=0, max=9)),
+            ],
+            outputs=[
+                io.Conditioning.Output("positive", tooltip="Qwen states and H3 reference conditioning for the bundle."),
+                io.Latent.Output("latent", tooltip="Empty MiniMax H3 AV latent of the target window."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, options, cpu_offload, prompt, clip, vae=None, ref_images=None):
+        from casual_exo2ego.common import read
+        from casual_exo2ego import pipeline
+        from casual_exo2ego.stages import conditioning_sizes as _conditioning_sizes
+
+        folder = Path(options['folder'])
+        offload = {'default': None, 'true': True, 'false': False}[cpu_offload]
+        config = read(folder / 'sample.json')
+        w_px, h_px = _conditioning_sizes(config)['prior']
+        blocks, ref_paths = _image_refs(folder, ref_images, vae, w_px, h_px)
+        _run_stages(folder, pipeline.STAGES[pipeline.STAGES.index('qwen'):],
+                    offload=offload, prompt=prompt, clip=clip, ref_images=ref_paths)
+        item = read(folder / 'manifest.json')
+        cond = _bundle_conditioning(folder, item, blocks)
+        return io.NodeOutput(cond, _bundle_latent(item))
+
+
+def _image_refs(folder, ref_images, vae, width, height):
+    """Save reference images for the qwen stage's presentation and build their DiT ref
+    blocks, downscaled to the generation's pixel area the way the core MiniMax H3
+    Reference to Video node does."""
+    from PIL import Image
+    from comfy_extras.nodes_minimax_h3 import CANVAS_MULTIPLE, _resize
+
+    blocks = []
+    paths = []
+    ref_dir = folder / 'refs'
+    for name, img in sorted((ref_images or {}).items()):
+        if img is None:
+            continue
+        if vae is None:
+            raise ValueError('Reference images need the vae input')
+        h, w = int(img.shape[1]), int(img.shape[2])
+        scale = min(1.0, math.sqrt((width * height) / (w * h)))
+        tw = max(CANVAS_MULTIPLE, round(w * scale / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
+        th = max(CANVAS_MULTIPLE, round(h * scale / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
+        resized = _resize(img[:1], tw, th, 'disabled')
+        ref_dir.mkdir(exist_ok=True)
+        path = ref_dir / '{}.png'.format(name)
+        pixels = (resized[0].cpu().numpy() * 255).round().clip(0, 255).astype('uint8')
+        Image.fromarray(pixels).save(path)
+        paths.append(path)
+        blocks.append({'kind': 'image', 'latent_h': th // 16, 'latent_w': tw // 16,
+                       'latent': vae.encode(resized)})
+    return blocks, paths
+
+
+def _bundle_conditioning(folder, item, extra_refs=()):
+    """The prepared manifest as native H3 conditioning: cached Qwen states + tags, and the
+    stage-computed latents as reference blocks (prior/body/lattice aligned to the target timeline)."""
+    import node_helpers
+    from safetensors.torch import load_file
+
+    def latent(role):
+        z = load_file(str(folder / 'cache' / '{}.safetensors'.format(role)))['latents']
+        return dict(kind='video', latent_t=z.shape[1], latent_h=z.shape[2], latent_w=z.shape[3],
+                    ref_audio_t=0, latent=z.unsqueeze(0))
+
+    refs = [latent('prior')]
+    refs[0]['aligned_to_target'] = True
+    refs.append(latent('exo'))
+    for role in ('body4d', 'lattice'):
+        if role == 'body4d' and not item['body_present']:
+            continue  # an absent body track masks out of the vendored pack; omitting the block is equivalent
+        refs.append(latent(role))
+        refs[-1]['aligned_to_target'] = True
+        refs[-1]['spatially_aligned_to_target'] = True
+        refs[-1]['token_bank'] = 1 if role == 'body4d' else 2
+    refs.extend(extra_refs)
+
+    text = load_file(str(folder / 'cache' / 'qwen.safetensors'))
+    hidden = text['varlen_mmh3_hidden_states_bfloat16'].unsqueeze(0)
+    cond = [[hidden, {}]]
+    return node_helpers.conditioning_set_values(cond, {
+        'minimax_token_tags': text['varlen_mmh3_token_tags_int64'].long(),
+        'minimax_refs': refs,
+    })
+
+
+def _bundle_latent(item):
+    from comfy_extras.nodes_minimax_h3 import _empty_av_latent
+    t, h, w = item['output_shape'][1:]
+    latent, _ = _empty_av_latent(w * 16, h * 16, item['frames'])
+    return latent
+
+
+class Exo2EgoEgoAdapter(io.ComfyNode):
+    """Apply the token-routed ego adapter: body and lattice conditioning rows take their own LoRA banks."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="Exo2EgoEgoAdapter",
+            display_name="Exo2Ego Ego Adapter",
+            category="exo2ego",
+            description="Load an ego adapter converted with convert_ego_adapter.py. Rows of the body4d and lattice references select their banks; all other rows use the default bank.",
+            inputs=[
+                io.Model.Input("model"),
+                io.Combo.Input("lora_name", options=folder_paths.get_filename_list("loras")),
+                io.Float.Input("strength", default=1.0, min=-4.0, max=4.0, step=0.01),
+            ],
+            outputs=[io.Model.Output()],
+        )
+
+    @classmethod
+    def execute(cls, model, lora_name, strength):
+        import re
+
+        from safetensors.torch import load_file
+
+        path = folder_paths.get_full_path("loras", lora_name)
+        if path is None:
+            raise ValueError('LoRA not found: {}'.format(lora_name))
+        weights = load_file(path, device=str(comfy.model_management.get_torch_device()))
+        projections = {'attn.qkv_proj': 'qkv', 'attn.out_proj': 'out', 'mlp.fc1': 'fc1', 'mlp.fc2': 'fc2'}
+        bank_ids = {'default': 0, 'body': 1, 'lattice': 2}
+        blocks = {}
+        for key in weights:
+            match = re.fullmatch(r'(blocks\.\d+)\.(attn\.qkv_proj|attn\.out_proj|mlp\.fc1|mlp\.fc2)\.(default|body|lattice)_(down|up|scale)(?:\.weight)?', key)
+            if match is None:
+                raise ValueError('Unexpected ego adapter key: {}'.format(key))
+            block, projection, bank, field = match.groups()
+            slots = blocks.setdefault(int(block.split('.')[1]), {}).setdefault(projections[projection], [None] * 3)
+            index = bank_ids[bank]
+            down, up, scale = slots[index] or (None, None, None)
+            value = weights[key]
+            if field == 'down':
+                slots[index] = (value, up, scale)
+            elif field == 'up':
+                slots[index] = (down, value, scale)
+            else:
+                slots[index] = (down, up, float(value) * strength)
+        if any(state is None for block in blocks.values() for slot in block.values() for state in slot):
+            raise ValueError('Incomplete ego adapter: {}'.format(lora_name))
+        model = model.clone()
+        model.model_options['transformer_options']['ego_adapter'] = blocks
+        return io.NodeOutput(model)
+
+
+NODE_LIST = [
+    Exo2EgoPrepare,
+    Exo2EgoEncode,
+    Exo2EgoEgoAdapter,
+]
