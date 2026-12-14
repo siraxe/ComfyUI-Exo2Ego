@@ -8,7 +8,22 @@ if str(_SRC) not in sys.path:
 
 import casual_exo2ego.common  # bootstrap() also puts the engine, musubi-tuner, and sam_body4d dirs on sys.path.
 
+import logging
+
 from comfy_api.latest import ComfyExtension, io
+
+# This pack requires two locally patched core files (snapshots in comfy/, see README).
+_core_markers = {
+    "comfy/ldm/minimax/model.py": "_token_lora_apply",
+    "comfy/model_patcher.py": "dynamic prepare skipped",
+}
+_comfy_root = Path(__file__).resolve().parent.parent.parent
+_missing = [name for name, marker in _core_markers.items()
+            if marker not in (_comfy_root / name).read_text(encoding="utf-8", errors="ignore")]
+if _missing:
+    logging.warning("ComfyUI-Exo2Ego needs local core patches missing from %s; "
+                    "re-apply from custom_nodes/ComfyUI-Exo2Ego/comfy/ (see README).",
+                    ", ".join(_missing))
 
 try:
     from .nodes import NODE_LIST
