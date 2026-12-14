@@ -18,11 +18,34 @@ https://github.com/user-attachments/assets/595d1113-77fa-46ed-a5b4-f6980f920025
 - **Exo2Ego Encode** — runs qwen/validate and emits native H3 conditioning (`positive`) and
   the empty AV `latent`. Optional multiline `prompt` (default `native/inference.json`),
   encoder `clip` override, `ref_image_0..9` (Picture N to the text encoder and DiT reference
-  blocks, encoded with Prepare's VAE).
+  blocks, encoded with Prepare's VAE). `latent_w_mult` / `latent_h_mult` scale the generation
+  canvas relative to the prepared bundle (sides snap to 32 px, frames unchanged; the prepared
+  references map onto it proportionally, no re-run needed). With `codecopsd` options in the
+  path it also prunes the reference rows (receipt-cached keeps in the prepared folder).
+- **Exo2Ego CodecOPSD** — options in → options out; adds codec pruning settings
+  (default/priority/threshold/off + drop rate) for Encode to apply.
 - **Exo2Ego Ego Adapter** — token-routed 3-bank LoRA on the body/lattice rows.
+- **Exo2Ego CodecOPSD LoRA** — the CodecOPSD ref-row LoRA and the ego adapter on the same
+  DiT blocks, with the codec token drop; replaces both single nodes (do not chain them with
+  it).
 
-Workflow: Prepare → Encode → Ego Adapter → (DMD turbo LoRA via `LoraLoaderModelOnly`)
-→ `BasicGuider` → `SamplerCustomAdvanced` → `VAEDecode`.
+Workflow: Prepare → (CodecOPSD) → Encode → CodecOPSD LoRA / Ego Adapter → (DMD turbo LoRA
+via `LoraLoaderModelOnly`) → `BasicGuider` → `SamplerCustomAdvanced` → `VAEDecode`.
+
+### CodecOPSD requirements
+
+Codec pruning needs the compiled H.264 reader, wheel for Windows/Linux only (macOS
+unsupported). Install once:
+
+```
+python_embeded\python.exe -m pip install -r custom_nodes/ComfyUI-CodecOPSD/requirements.txt
+```
+
+The pruning code is vendored in `src/codecopsd_lib/` (codec pruning + configs) and
+`src/codecopsd_patch.py` (drop wrapper + block patch that also applies the ego adapter
+banks), so no cross-pack imports happen at run time. The CodecOPSD LoRA
+([codecopsd_minimax_h3_ref2va.safetensors](https://huggingface.co/HikariDawn/CodecOPSD-H3-Ref2VA/blob/main/codecopsd_minimax_h3_ref2va.safetensors))
+goes in `models/loras/`.
 
 ## Layout
 
@@ -34,6 +57,8 @@ custom_nodes/ComfyUI-Exo2Ego/
 │                                model_config.yaml and smplx_vert_segmentation.json; testing/
 │                                has the converters + parity tests
 ├── src/casual_exo2ego/       ← the pipeline (stages, receipts, resolvers, DMD)
+├── src/codecopsd_lib/        ← CodecOPSD codec pruning + configs (copied, unchanged)
+├── src/codecopsd_patch.py    ← CodecOPSD drop wrapper + block patch (ego-aware copy)
 └── third_party/              ← vendored engines (musubi h3, EgoX, pi3, sam_body4d)
 
 models/detection/             ← stage checkpoints (single files, int8 ConvRot)

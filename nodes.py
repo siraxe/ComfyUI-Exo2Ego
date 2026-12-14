@@ -280,6 +280,51 @@ class Exo2EgoPrepare(io.ComfyNode):
         return io.NodeOutput({'folder': str(folder), 'vae': vae}, *renders)
 
 
+# The default video drop of the CodecOPSD app (its inference/demo/settings.py): linear in the output area,
+# 66 % at 480 x 832, 70 % at 768 x 1344.
+_VIDEO_DROP, _VIDEO_DROP_LOW = 0.70, 0.66
+_DROP_AREA_LOW, _DROP_AREA_HIGH, _DROP_AREA_MIN = 480 * 832, 768 * 1344, 320 * 576
+
+CODEC_PRUNING = ["default", "priority", "threshold", "off"]
+
+
+def _video_drop_default(height, width):
+    t = (min(max(height * width, _DROP_AREA_MIN), _DROP_AREA_HIGH) - _DROP_AREA_LOW) / (_DROP_AREA_HIGH - _DROP_AREA_LOW)
+    return _VIDEO_DROP_LOW * (1 - t) + _VIDEO_DROP * t
+
+
+class Exo2EgoCodecOPSD(io.ComfyNode):
+    """CodecOPSD codec pruning on a prepared bundle's references."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="Exo2EgoCodecOPSD",
+            display_name="Exo2Ego CodecOPSD",
+            category="exo2ego",
+            description="Add CodecOPSD codec pruning to a prepared bundle: Exo2Ego Encode runs the codec over the "
+                        "rendered references and drops the redundant reference token rows before the DiT. Use the "
+                        "CodecOPSD LoRA node on the model - its drop wrapper reads the keep masks from the "
+                        "conditioning and its LoRA runs on the kept rows. Off passes the options through unchanged.",
+            inputs=[
+                Exo2EgoOptions.Input("options"),
+                io.Combo.Input("codec_pruning", options=CODEC_PRUNING, default="default",
+                               tooltip="default: drop 66 % of each reference at 480p (70 % at 768p),\n"
+                                       "  or more where the codec finds more redundancy\n"
+                                       "priority: drop exactly the drop rate of each reference\n"
+                                       "threshold: drop what the codec finds redundant\n"
+                                       "off: keep every token"),
+                io.Int.Input("drop_rate", display_name="drop rate (%)", default=66, min=5, max=95, step=1,
+                             tooltip="Percent of each reference dropped (priority only)"),
+            ],
+            outputs=[Exo2EgoOptions.Output("options", tooltip="The prepared options with the CodecOPSD settings, for Exo2Ego Encode.")],
+        )
+
+    @classmethod
+    def execute(cls, options, codec_pruning, drop_rate):
+        return io.NodeOutput(dict(options, codecopsd={'codec_pruning': codec_pruning, 'drop_rate': int(drop_rate)}))
+
+
 class Exo2EgoEncode(io.ComfyNode):
     """Turn a prepared folder into native H3 conditioning for the samplers."""
 
@@ -289,7 +334,7 @@ class Exo2EgoEncode(io.ComfyNode):
             node_id="Exo2EgoEncode",
             display_name="Exo2Ego Encode",
             category="exo2ego",
-            description="Run the qwen and validate stages on a prepared folder and emit native H3 conditioning: cached Qwen states plus aligned reference latents. Changing the prompt or encoder re-runs only these stages. Reference images add DiT-side visual conditioning rows on top of the prepared bundle.",
+            description="Run the qwen and validate stages on a prepared folder and emit native H3 conditioning: cached Qwen states plus aligned reference latents. Changing the prompt or encoder re-runs only these stages. Reference images add DiT-side visual conditioning rows on top of the prepared bundle. An Exo2Ego CodecOPSD node in the options path adds keep masks that prune the bundle's reference rows (use the CodecOPSD LoRA node on the model).",
             inputs=[
                 Exo2EgoOptions.Input("options"),
                 io.Combo.Input("cpu_offload", options=["default", "true", "false"], default="default", tooltip="Stream the Qwen blocks from host RAM. 'default' follows native/inference.json."),
@@ -300,6 +345,10 @@ class Exo2EgoEncode(io.ComfyNode):
                                   template=io.Autogrow.TemplatePrefix(
                                       input=io.Image.Input("ref_image", tooltip="Reference image, shown to the text encoder as Picture N and encoded as a DiT reference block with the VAE connected to Exo2Ego Prepare (downscaled to the generation's pixel area)."),
                                       prefix="ref_image_", min=0, max=9)),
+                io.Float.Input("latent_w_mult", default=1.0, min=0.25, max=4.0, step=0.05,
+                               tooltip="Scale of the empty generation latent's width relative to the prepared bundle - the references stay as prepared and are mapped onto the scaled canvas proportionally, so this changes only the output size. Sides snap to multiples of 32 px; the frame count stays on the prepared window."),
+                io.Float.Input("latent_h_mult", default=1.0, min=0.25, max=4.0, step=0.05,
+                               tooltip="Scale of the empty generation latent's height relative to the prepared bundle - see latent_w_mult."),
             ],
             outputs=[
                 io.Conditioning.Output("positive", tooltip="Qwen states and H3 reference conditioning for the bundle."),
@@ -308,7 +357,7 @@ class Exo2EgoEncode(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, options, cpu_offload, prompt, clip, ref_images=None):
+    def execute(cls, options, cpu_offload, prompt, clip, ref_images=None, latent_w_mult=1.0, latent_h_mult=1.0):
         from casual_exo2ego.common import read
         from casual_exo2ego import pipeline
         from casual_exo2ego.stages import conditioning_sizes as _conditioning_sizes
@@ -322,8 +371,14 @@ class Exo2EgoEncode(io.ComfyNode):
         _run_stages(folder, pipeline.STAGES[pipeline.STAGES.index('qwen'):],
                     offload=offload, prompt=prompt, clip=clip, ref_images=ref_paths)
         item = read(folder / 'manifest.json')
-        cond = _bundle_conditioning(folder, item, blocks)
-        return io.NodeOutput(cond, _bundle_latent(item))
+        settings = options.get('codecopsd')
+        keeps = _codecopsd_keeps(folder, config, item, settings) if settings and settings['codec_pruning'] != 'off' else None
+        if keeps:
+            kept = sum(int(k.sum()) for k in keeps.values())
+            total = sum(int(k.numel()) for k in keeps.values())
+            print('[Exo2Ego] CodecOPSD kept {}/{} reference tokens ({:.0%})'.format(kept, total, kept / total), flush=True)
+        cond = _bundle_conditioning(folder, item, blocks, keeps)
+        return io.NodeOutput(cond, _bundle_latent(item, latent_w_mult, latent_h_mult))
 
 
 def _image_refs(folder, ref_images, vae, width, height):
@@ -356,7 +411,70 @@ def _image_refs(folder, ref_images, vae, width, height):
     return blocks, paths
 
 
-def _bundle_conditioning(folder, item, extra_refs=()):
+def _codecopsd_keeps(folder, config, item, settings):
+    """CodecOPSD keep masks of the bundle's references: each render at its reference's pixel size (one token per
+    32 x 32 px, the DiT's patch grid) goes through codec pruning, one bool keep per token row. Receipt-cached in
+    the folder, so a prompt change (which re-runs this node) never re-runs the x264 encodes. The masks ride inside
+    the conditioning's minimax_refs blocks; the CodecOPSD LoRA node's drop wrapper reads them from there."""
+    import importlib.util
+    from concurrent.futures import ThreadPoolExecutor
+
+    import numpy as np
+    from PIL import Image
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+    from casual_exo2ego.common import digest, matches_identity, read, sha, write
+    from casual_exo2ego.stages import decode_video
+    from codecopsd_lib.codec_pruning import codec as gazer
+
+    if importlib.util.find_spec('codecopsd_codec') is None:
+        raise RuntimeError('CodecOPSD needs the codec reader (package codecopsd-codec): run pip install -r '
+                           'custom_nodes/ComfyUI-CodecOPSD/requirements.txt')
+
+    roles = ['prior', 'exo'] + (['body4d'] if item['body_present'] else []) + ['lattice']
+    renders = {role: folder / 'renders' / '{}.mp4'.format(role) for role in roles}
+    identity = {'codecopsd': dict(settings), 'renders': {r: sha(p) for r, p in renders.items()},
+                'latents': {r: sha(folder / 'cache' / '{}.safetensors'.format(r)) for r in roles}}
+    receipt, keeps_path = folder / 'cache' / 'codecopsd.json', folder / 'cache' / 'codecopsd_keep.safetensors'
+    old = read(receipt) if receipt.is_file() else None
+    if old and matches_identity(old, digest(identity)) and keeps_path.is_file():
+        with safe_open(str(keeps_path), framework='pt') as f:
+            keys = set(f.keys())
+            if all(role in keys for role in roles):
+                return {role: f.get_tensor(role) for role in roles}
+
+    pruning = settings['codec_pruning']
+    size = config.get('output_size', 640)
+    out_w, out_h = (size, size) if isinstance(size, int) else (size[0], size[1])
+    drop, overrides = None, None
+    if pruning == 'default':
+        drop = _video_drop_default(out_h, out_w)
+    elif pruning == 'priority':
+        drop, overrides = settings['drop_rate'] / 100.0, {'video': {'select': 'exact'}}
+
+    def condition(role):
+        px = decode_video(renders[role])
+        with safe_open(str(folder / 'cache' / '{}.safetensors'.format(role)), framework='pt') as f:
+            _, t, latent_h, latent_w = f.get_slice('latents').get_shape()
+        if (px.shape[2], px.shape[1]) != (latent_w * 16, latent_h * 16):
+            px = np.stack([np.asarray(Image.fromarray(frame).resize((latent_w * 16, latent_h * 16),
+                                                                     Image.Resampling.LANCZOS)) for frame in px])
+        return torch.from_numpy(px[:(t - 2) // 5 * 17 + 5]).permute(0, 3, 1, 2)
+
+    conds = {role: condition(role) for role in roles}
+    # at most 3 x264 encodes at a time: each one already runs many threads (as the CodecOPSD node)
+    pool = ThreadPoolExecutor(max(1, min(3, len(roles))), thread_name_prefix='exo2ego_gaze')
+    futures = {role: gazer.submit_prune(pool, conds[role], 'video', gazer.MINIMAX_H3, drop, overrides=overrides)
+               for role in roles}
+    keeps = {role: future.result().keep.contiguous() for role, future in futures.items()}
+    pool.shutdown(wait=True)
+    keeps_path.parent.mkdir(exist_ok=True)
+    save_file(keeps, str(keeps_path))
+    write(receipt, dict(identity=digest(identity)))
+    return keeps
+
+
+def _bundle_conditioning(folder, item, extra_refs=(), keeps=None):
     """The prepared manifest as native H3 conditioning: cached Qwen states + tags, and the
     stage-computed latents as reference blocks (prior/body/lattice aligned to the target timeline)."""
     import node_helpers
@@ -364,8 +482,11 @@ def _bundle_conditioning(folder, item, extra_refs=()):
 
     def latent(role):
         z = load_file(str(folder / 'cache' / '{}.safetensors'.format(role)))['latents']
-        return dict(kind='video', latent_t=z.shape[1], latent_h=z.shape[2], latent_w=z.shape[3],
-                    ref_audio_t=0, latent=z.unsqueeze(0))
+        blk = dict(kind='video', latent_t=z.shape[1], latent_h=z.shape[2], latent_w=z.shape[3],
+                   ref_audio_t=0, latent=z.unsqueeze(0))
+        if keeps and role in keeps:
+            blk['codecopsd'] = {'keep': keeps[role].reshape(-1), 'text_rows': None}
+        return blk
 
     refs = [latent('prior')]
     refs[0]['aligned_to_target'] = True
@@ -388,11 +509,43 @@ def _bundle_conditioning(folder, item, extra_refs=()):
     })
 
 
-def _bundle_latent(item):
-    from comfy_extras.nodes_minimax_h3 import _empty_av_latent
-    t, h, w = item['output_shape'][1:]
-    latent, _ = _empty_av_latent(w * 16, h * 16, item['frames'])
+def _bundle_latent(item, latent_w_mult=1.0, latent_h_mult=1.0):
+    from comfy_extras.nodes_minimax_h3 import CANVAS_MULTIPLE, _empty_av_latent
+    _, _, latent_h, latent_w = item['output_shape']
+    width = max(CANVAS_MULTIPLE, round(latent_w * 16 * latent_w_mult / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
+    height = max(CANVAS_MULTIPLE, round(latent_h * 16 * latent_h_mult / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
+    latent, _ = _empty_av_latent(width, height, item['frames'])
     return latent
+
+
+def _ego_banks(path, strength, lora_name):
+    """The ego adapter's token-bank LoRA blocks per DiT block, from a file converted with convert_ego_adapter.py."""
+    import re
+
+    from safetensors.torch import load_file
+
+    weights = load_file(path, device=str(comfy.model_management.get_torch_device()))
+    projections = {'attn.qkv_proj': 'qkv', 'attn.out_proj': 'out', 'mlp.fc1': 'fc1', 'mlp.fc2': 'fc2'}
+    bank_ids = {'default': 0, 'body': 1, 'lattice': 2}
+    blocks = {}
+    for key in weights:
+        match = re.fullmatch(r'(blocks\.\d+)\.(attn\.qkv_proj|attn\.out_proj|mlp\.fc1|mlp\.fc2)\.(default|body|lattice)_(down|up|scale)(?:\.weight)?', key)
+        if match is None:
+            raise ValueError('Unexpected ego adapter key: {}'.format(key))
+        block, projection, bank, field = match.groups()
+        slots = blocks.setdefault(int(block.split('.')[1]), {}).setdefault(projections[projection], [None] * 3)
+        index = bank_ids[bank]
+        down, up, scale = slots[index] or (None, None, None)
+        value = weights[key]
+        if field == 'down':
+            slots[index] = (value, up, scale)
+        elif field == 'up':
+            slots[index] = (down, value, scale)
+        else:
+            slots[index] = (down, up, float(value) * strength)
+    if any(state is None for block in blocks.values() for slot in block.values() for state in slot):
+        raise ValueError('Incomplete ego adapter: {}'.format(lora_name))
+    return blocks
 
 
 class Exo2EgoEgoAdapter(io.ComfyNode):
@@ -415,41 +568,61 @@ class Exo2EgoEgoAdapter(io.ComfyNode):
 
     @classmethod
     def execute(cls, model, lora_name, strength):
-        import re
-
-        from safetensors.torch import load_file
-
         path = folder_paths.get_full_path("loras", lora_name)
         if path is None:
             raise ValueError('LoRA not found: {}'.format(lora_name))
-        weights = load_file(path, device=str(comfy.model_management.get_torch_device()))
-        projections = {'attn.qkv_proj': 'qkv', 'attn.out_proj': 'out', 'mlp.fc1': 'fc1', 'mlp.fc2': 'fc2'}
-        bank_ids = {'default': 0, 'body': 1, 'lattice': 2}
-        blocks = {}
-        for key in weights:
-            match = re.fullmatch(r'(blocks\.\d+)\.(attn\.qkv_proj|attn\.out_proj|mlp\.fc1|mlp\.fc2)\.(default|body|lattice)_(down|up|scale)(?:\.weight)?', key)
-            if match is None:
-                raise ValueError('Unexpected ego adapter key: {}'.format(key))
-            block, projection, bank, field = match.groups()
-            slots = blocks.setdefault(int(block.split('.')[1]), {}).setdefault(projections[projection], [None] * 3)
-            index = bank_ids[bank]
-            down, up, scale = slots[index] or (None, None, None)
-            value = weights[key]
-            if field == 'down':
-                slots[index] = (value, up, scale)
-            elif field == 'up':
-                slots[index] = (down, value, scale)
-            else:
-                slots[index] = (down, up, float(value) * strength)
-        if any(state is None for block in blocks.values() for slot in block.values() for state in slot):
-            raise ValueError('Incomplete ego adapter: {}'.format(lora_name))
         model = model.clone()
-        model.model_options['transformer_options']['ego_adapter'] = blocks
+        model.model_options['transformer_options']['ego_adapter'] = _ego_banks(path, strength, lora_name)
         return io.NodeOutput(model)
+
+
+class Exo2EgoCodecOPSDLoRA(io.ComfyNode):
+    """The CodecOPSD LoRA and the ego adapter on the model together, with the CodecOPSD token drop."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="Exo2EgoCodecOPSDLoRA",
+            display_name="Exo2Ego CodecOPSD LoRA",
+            category="exo2ego",
+            description="The CodecOPSD ref-row LoRA and the ego adapter on the same DiT blocks, with the CodecOPSD token drop: Exo2Ego Encode's keep masks prune the reference rows and both LoRAs run on the kept rows (the CodecOPSD LoRA on the exo reference's rows, the ego adapter's banks on the body4d and lattice rows). Replaces the CodecOPSD LoRA and Exo2Ego Ego Adapter nodes - do not chain those with this.",
+            inputs=[
+                io.Model.Input("model"),
+                io.Combo.Input("lora_name", options=folder_paths.get_filename_list("loras"),
+                               default="codecopsd_minimax_h3_ref2va.safetensors",
+                               tooltip="The CodecOPSD H3 Ref2VA LoRA."),
+                io.Float.Input("strength", default=1.0, min=0.0, max=2.0, step=0.01),
+                io.Combo.Input("ego_lora", options=["none"] + folder_paths.get_filename_list("loras"), default="none",
+                               tooltip="An ego adapter converted with convert_ego_adapter.py, applied on the same blocks."),
+                io.Float.Input("ego_strength", default=1.0, min=-4.0, max=4.0, step=0.01),
+            ],
+            outputs=[io.Model.Output()],
+        )
+
+    @classmethod
+    def execute(cls, model, lora_name, strength=1.0, ego_lora="none", ego_strength=1.0):
+        import comfy.patcher_extension
+        from codecopsd_patch import BlockPatch, DropWrapper, load_lora
+
+        path = folder_paths.get_full_path_or_raise("loras", lora_name)
+        dm = model.model.diffusion_model
+        if not hasattr(dm, "blocks") or type(dm).__name__ != "MiniMaxH3Model":
+            raise ValueError('Exo2Ego CodecOPSD LoRA needs a MiniMax-H3 Ref2VA diffusion model')
+        lora, patcher = load_lora(path, strength, len(dm.blocks))
+        m = model.clone()
+        m.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, "exo2ego_codecopsd", DropWrapper())
+        for i in range(len(dm.blocks)):
+            m.set_model_patch_replace(BlockPatch(lora, patcher, i), "dit", "double_block", i)
+        if ego_lora != "none":
+            ego_path = folder_paths.get_full_path_or_raise("loras", ego_lora)
+            m.model_options['transformer_options']['ego_adapter'] = _ego_banks(ego_path, ego_strength, ego_lora)
+        return io.NodeOutput(m)
 
 
 NODE_LIST = [
     Exo2EgoPrepare,
+    Exo2EgoCodecOPSD,
     Exo2EgoEncode,
     Exo2EgoEgoAdapter,
+    Exo2EgoCodecOPSDLoRA,
 ]
